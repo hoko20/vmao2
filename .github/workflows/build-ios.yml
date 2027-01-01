@@ -1,0 +1,126 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-unsigned-ipa:
+    name: macOS build (unsigned IPA)
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Normalize app icon to 1024x1024
+        run: |
+          ICON=ios/App/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          W=$(sips -g pixelWidth "$ICON" | awk '/pixelWidth/{print $2}')
+          H=$(sips -g pixelHeight "$ICON" | awk '/pixelHeight/{print $2}')
+          echo "icon before: ${W}x${H}"
+          if [ "$W" != "1024" ] || [ "$H" != "1024" ]; then
+            sips -z 1024 1024 "$ICON" >/dev/null
+            echo "icon resized to $(sips -g pixelWidth "$ICON" | awk '/pixelWidth/{print $2}')x$(sips -g pixelHeight "$ICON" | awk '/pixelHeight/{print $2}')"
+          fi
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (unsigned, iphoneos Release)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project CatKeyboard.xcodeproj \
+            -scheme CatKeyboard \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          APP=build/dd/Build/Products/Release-iphoneos/CatKeyboard.app
+          test -d "$APP" || { echo "::error::CatKeyboard.app not produced"; exit 1; }
+          test -d "$APP/PlugIns/CatKeyboardExtension.appex" || { echo "::error::keyboard extension not embedded"; exit 1; }
+          plutil -p "$APP/PlugIns/CatKeyboardExtension.appex/Info.plist" | grep -E "NSExtensionPointIdentifier|RequestsOpenAccess"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../CatKeyboard-unsigned.ipa Payload)
+          ls -lh build/CatKeyboard-unsigned.ipa
+          shasum -a 256 build/CatKeyboard-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CatKeyboard-unsigned-ipa-${{ github.run_number }}
+          path: ios/build/CatKeyboard-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish prerelease
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="ios-build-${{ github.run_number }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ios/build/CatKeyboard-unsigned.ipa --clobber
+          else
+            gh release create "$TAG" ios/build/CatKeyboard-unsigned.ipa \
+              --title "CatKeyboard iOS unsigned IPA #${{ github.run_number }}" \
+              --target "${{ github.sha }}" \
+              --prerelease \
+              --notes "Automated macOS build of the iOS keyboard (\`ios/\`).
+
+- Commit: \`${{ github.sha }}\`
+- Contains: \`Payload/CatKeyboard.app\` + embedded \`PlugIns/CatKeyboardExtension.appex\`
+- Signing: **unsigned** — sign with Sideloadly / AltStore / Xcode (free Apple ID works, 7-day re-sign) or a paid certificate.
+- Do NOT strip app extensions when re-signing, otherwise the keyboard disappears from Settings > Keyboard."
+          fi
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## CatKeyboard iOS build"
+            echo ""
+            echo "- Runner: \`macos-15\` / $(xcodebuild -version | head -1) / $(xcodegen --version)"
+            if [ -f ios/build/CatKeyboard-unsigned.ipa ]; then
+              echo "- IPA: \`ios/build/CatKeyboard-unsigned.ipa\` ($(du -h ios/build/CatKeyboard-unsigned.ipa | cut -f1))"
+              echo "- SHA256: \`$(shasum -a 256 ios/build/CatKeyboard-unsigned.ipa | cut -d' ' -f1)\`"
+            else
+              echo "- IPA: not produced"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
