@@ -97,18 +97,22 @@ jobs:
           TAG="ios-build-${{ github.run_number }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" ios/build/CatKeyboard-unsigned.ipa --clobber
-          else
-            gh release create "$TAG" ios/build/CatKeyboard-unsigned.ipa \
-              --title "CatKeyboard iOS unsigned IPA #${{ github.run_number }}" \
-              --target "${{ github.sha }}" \
-              --prerelease \
-              --notes "Automated macOS build of the iOS keyboard (\`ios/\`).
-
-- Commit: \`${{ github.sha }}\`
-- Contains: \`Payload/CatKeyboard.app\` + embedded \`PlugIns/CatKeyboardExtension.appex\`
-- Signing: **unsigned** — sign with Sideloadly / AltStore / Xcode (free Apple ID works, 7-day re-sign) or a paid certificate.
-- Do NOT strip app extensions when re-signing, otherwise the keyboard disappears from Settings > Keyboard."
+            exit 0
           fi
+          NOTES="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "Automated macOS build of the iOS keyboard (\`ios/\`)."
+            echo ""
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Contains: \`Payload/CatKeyboard.app\` + embedded \`PlugIns/CatKeyboardExtension.appex\`"
+            echo "- Signing: **unsigned** - re-sign with Sideloadly / AltStore / Xcode"
+            echo "- Do NOT strip app extensions when re-signing, otherwise the keyboard disappears from Settings > Keyboard"
+          } > "$NOTES"
+          gh release create "$TAG" ios/build/CatKeyboard-unsigned.ipa \
+            --title "CatKeyboard iOS unsigned IPA #${{ github.run_number }}" \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --notes-file "$NOTES"
 
       - name: Summary
         if: always()
