@@ -1,0 +1,60 @@
+name: CatKeyboard
+options:
+  bundleIdPrefix: com.catime.keyboard
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  xcodeVersion: "15.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    CODE_SIGN_STYLE: Automatic
+    GENERATE_INFOPLIST_FILE: NO
+    ONLY_ACTIVE_ARCH: NO
+    SKIP_INSTALL: NO
+
+targets:
+  CatKeyboard:
+    type: application
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: App
+    settings:
+      base:
+        PRODUCT_NAME: CatKeyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.catime.keyboard.app
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/CatKeyboard.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: CatKeyboardExtension
+        embed: true
+
+  CatKeyboardExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Shared
+      - path: Keyboard
+      - path: Resources
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_NAME: CatKeyboardExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.catime.keyboard.app.Keyboard
+        INFOPLIST_FILE: Keyboard/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Keyboard/CatKeyboardExtension.entitlements
+
+schemes:
+  CatKeyboard:
+    build:
+      targets:
+        CatKeyboard: all
+        CatKeyboardExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release

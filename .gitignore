@@ -1,0 +1,19 @@
+# Build output
+ios/build/
+DerivedData/
+*.xcarchive
+*.ipa
+
+# Xcode / XcodeGen
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.xcuserstate
+
+# macOS
+.DS_Store
+
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
