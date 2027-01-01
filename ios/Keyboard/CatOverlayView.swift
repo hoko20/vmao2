@@ -18,8 +18,8 @@ final class CatOverlayView: UIView {
     private var catCenterX: CGFloat = 0
     private var catCenterY: CGFloat = 0
     private var catCenterXOverride: CGFloat? = nil
-    private var headerHeightPt: CGFloat = 56
-    private var catScale: CGFloat = 1
+    private var headerHeightPt: CGFloat = 52
+    private var catScale: CGFloat = 0.92
 
     // Kept in Float space because every paw/particle model stores Float (1:1 with the Kotlin
     // Float math); converted to CGFloat only at CoreGraphics call sites.
@@ -89,10 +89,17 @@ final class CatOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        catCenterX = catCenterXOverride ?? bounds.width * 0.812
-        catCenterY = headerHeightPt * 0.54
-        resetPawRestPositions()
+        catCenterX = catCenterXOverride ?? bounds.width * 0.5
+        updateCatAnchor()
         setNeedsDisplay()
+    }
+
+    /// Anchors the cat so its idle bean-feet rest just above the top edge of the key area.
+    /// Previously it floated at `headerHeight * 0.54`, which left it visibly detached from the
+    /// toolbar row and let the hanging paws spill onto the keycaps.
+    private func updateCatAnchor() {
+        catCenterY = headerHeightPt - 2 - 25 * catScale
+        resetPawRestPositions()
     }
 
     /// Places the cat under the toolbar's free slot (between the logo and the right-hand tools).
@@ -108,16 +115,16 @@ final class CatOverlayView: UIView {
     }
 
     func setHeaderHeight(_ height: CGFloat) {
-        guard abs(headerHeightPt - height) > 1 else { return }
+        guard abs(headerHeightPt - height) > 0.5 else { return }
         headerHeightPt = height
-        catCenterY = headerHeightPt * 0.54
-        resetPawRestPositions()
+        updateCatAnchor()
         setNeedsDisplay()
     }
 
     func setCatScale(_ scale: CGFloat) {
         guard abs(catScale - scale) > 0.01 else { return }
         catScale = scale
+        updateCatAnchor()
         setNeedsDisplay()
     }
 

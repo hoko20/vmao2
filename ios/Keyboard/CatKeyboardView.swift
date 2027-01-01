@@ -192,13 +192,13 @@ final class CatKeyboardView: UIView {
 
         // WeChat-style bottom row: [123] [，] [空格] [。] [中/英] [发送]
         let r4 = [
-            KeySpec(code: .modeSymbols, label: "123", weight: 1.35, isFunction: true),
+            KeySpec(code: .modeSymbols, label: "123", weight: 1.5, isFunction: true),
             KeySpec(code: .comma, label: chineseUppercase ? "，" : ",", weight: 0.95),
             KeySpec(code: .space, label: (!chineseUppercase && copy.lang == .en) ? copy.keySpace : "",
-                    value: " ", weight: 3.55),
+                    value: " ", weight: 3.45),
             KeySpec(code: .comma, label: chineseUppercase ? "。" : ".", weight: 0.95),
             KeySpec(code: .langToggle, label: "中/英", weight: 1.2, isFunction: true),
-            KeySpec(code: .action, label: actionLabel, weight: 2.0, isAction: true)
+            KeySpec(code: .action, label: actionLabel, weight: 1.85, isAction: true)
         ]
         return [r1, r2, r3, r4]
     }
@@ -288,15 +288,20 @@ final class CatKeyboardView: UIView {
         guard w > 0, h > 0, !rows.isEmpty else { return }
         let isNineGrid = (!isSymbolsMode && layoutMode == .pinyin9)
         let padX: CGFloat = isNineGrid ? 6 : 5
-        let padTop: CGFloat = 5
-        let padBottom: CGFloat = 8
-        let hGap: CGFloat = isNineGrid ? 5.8 : 5.2
-        let vGap: CGFloat = isNineGrid ? 7.5 : 8.0
+        let padTop: CGFloat = 6
+        let padBottom: CGFloat = 5
+        let hGap: CGFloat = isNineGrid ? 6.0 : 6.4
+        let vGap: CGFloat = isNineGrid ? 9.0 : 9.5
         let rowCount = CGFloat(rows.count)
-        let rowHeight = (h - padTop - padBottom - vGap * (rowCount - 1)) / rowCount
+        let rawHeight = (h - padTop - padBottom - vGap * (rowCount - 1)) / rowCount
+        // WeChat-like key height: 45-48pt on a 440pt-wide screen. Cap so extra height the
+        // system grants becomes breathing room above the keys instead of giant keycaps.
+        let rowHeight = min(52, max(28, rawHeight))
+        let blockHeight = rowHeight * rowCount + vGap * (rowCount - 1)
+        let topPad = padTop + max(0, (h - padBottom - padTop - blockHeight) / 2)
 
         for (rowIndex, row) in rows.enumerated() {
-            let top = padTop + CGFloat(rowIndex) * (rowHeight + vGap)
+            let top = topPad + CGFloat(rowIndex) * (rowHeight + vGap)
             let totalWeight = row.reduce(CGFloat(0)) { $0 + $1.spec.weight }
             let sideExtra: CGFloat = (!isSymbolsMode && !isNineGrid && rowIndex == 1)
                 ? (w - padX * 2) * 0.048 : 0
@@ -315,8 +320,8 @@ final class CatKeyboardView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let corner: CGFloat = 6.5
-        let shadowOffset: CGFloat = 0.9
+        let corner: CGFloat = 8.5
+        let shadowOffset: CGFloat = 1.0
 
         for row in rows {
             for box in row {
@@ -353,21 +358,21 @@ final class CatKeyboardView: UIView {
                 case .backspace: drawBackspaceIcon(in: ctx, cx: cx, cy: cy)
                 case .langToggle: drawLangToggle(in: ctx, cx: cx, cy: cy)
                 case .space:
-                    if !spec.label.isEmpty { drawText(spec.label, atX: cx, atY: cy, size: 13.5,
+                    if !spec.label.isEmpty { drawText(spec.label, atX: cx, atY: cy, size: 14,
                                                       color: colors.pinyinText.withAlphaComponent(0.57), bold: false) }
                 case .comma:
                     let isCJK = spec.label == "，" || spec.label == "。"
-                    drawText(spec.label, atX: cx + (isCJK ? 1.6 : 0), atY: cy - (isCJK ? 2.6 : 1.2),
-                             size: 20, color: colors.keyText, bold: false)
+                    drawText(spec.label, atX: cx + (isCJK ? 1.8 : 0), atY: cy - (isCJK ? 2.8 : 1.2),
+                             size: 22, color: colors.keyText, bold: false)
                 case .t9Digit, .t9Punct:
-                    drawText(spec.label, atX: cx, atY: cy + 3.0,
-                             size: spec.code == .t9Digit ? 17.5 : 15, color: colors.keyText, bold: false)
+                    drawText(spec.label, atX: cx, atY: cy + 3.4,
+                             size: spec.code == .t9Digit ? 19 : 16, color: colors.keyText, bold: false)
                     if !spec.subLabel.isEmpty {
-                        drawText(spec.subLabel, atX: cx, atY: r.minY + 12.5, size: 10.5,
+                        drawText(spec.subLabel, atX: cx, atY: r.minY + 13, size: 11,
                                  color: colors.pinyinText.withAlphaComponent(0.63), bold: false)
                     }
                 case .t9Syllable:
-                    drawText(spec.label, atX: cx, atY: cy, size: 14.5,
+                    drawText(spec.label, atX: cx, atY: cy, size: 15.5,
                              color: spec.isHighlighted ? colors.firstCandidateText : colors.fnKeyText,
                              bold: spec.isHighlighted)
                 default:
@@ -375,7 +380,7 @@ final class CatKeyboardView: UIView {
                         spec.code == .clearComposing || spec.label.count >= 2
                     if isSmallFn {
                         drawText(spec.label, atX: cx, atY: cy,
-                                 size: spec.isAction ? 15.5 : 14,
+                                 size: spec.isAction ? 16.5 : 15,
                                  color: spec.isAction ? colors.actionKeyText : colors.fnKeyText, bold: false)
                     } else {
                         let opticalDx: CGFloat
@@ -385,8 +390,7 @@ final class CatKeyboardView: UIView {
                         default: opticalDx = 0
                         }
                         drawText(spec.label, atX: cx + opticalDx, atY: cy,
-                                 size: (layoutMode == .pinyin26 && !isSymbolsMode) ? 19.5 : 21,
-                                 color: spec.isFunction ? colors.fnKeyText : colors.keyText, bold: false)
+                                 size: 22, color: spec.isFunction ? colors.fnKeyText : colors.keyText, bold: false)
                     }
                 }
             }
@@ -457,11 +461,11 @@ final class CatKeyboardView: UIView {
         let leftLabel = enUi ? "EN" : "中"
         let rightLabel = enUi ? "中" : "英"
         let leftActive = enUi ? !cnActive : cnActive
-        drawText(leftLabel, atX: cx - 11, atY: cy, size: leftActive ? 13.5 : 11,
+        drawText(leftLabel, atX: cx - 11.5, atY: cy, size: leftActive ? 14.5 : 11.5,
                  color: colors.fnKeyText.withAlphaComponent(leftActive ? 1 : 0.53), bold: false)
         drawText("/", atX: cx + 1.5, atY: cy, size: 10.5,
                  color: colors.fnKeyText.withAlphaComponent(0.43), bold: false)
-        drawText(rightLabel, atX: cx + 11.5, atY: cy, size: !leftActive ? 13.5 : 11,
+        drawText(rightLabel, atX: cx + 12, atY: cy, size: !leftActive ? 14.5 : 11.5,
                  color: colors.fnKeyText.withAlphaComponent(!leftActive ? 1 : 0.53), bold: false)
     }
 

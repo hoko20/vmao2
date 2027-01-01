@@ -45,40 +45,30 @@ final class CatKeyboardContainer: UIView {
     private var activePanel: String? = nil
     private var savedModeBeforeAutoEnglish: KeyboardLayoutMode? = nil
 
-    private var headerHeight: CGFloat = 48
-    private var bodyHeight: CGFloat = 224
+    private var headerHeight: CGFloat = 52
+    private var bottomInset: CGFloat = 42
+    private var isLandscapeLayout = false
 
-    /// Total keyboard height for the current orientation (header + key area).
-    var preferredHeight: CGFloat { headerHeight + bodyHeight }
-
-    /// Recomputes header/key metrics when the device rotates while the keyboard is visible.
-    func setCompactLandscape(_ landscape: Bool) {
-        let newHeader: CGFloat = landscape ? 42 : 48
-        let newBody: CGFloat = landscape ? 168 : 224
-        guard abs(headerHeight - newHeader) > 0.5 else { return }
+    /// Applies orientation metrics and the bottom reserve owned by the system dock
+    /// (globe / dictation). iOS 26 draws that dock inside the extension's own bounds, so the
+    /// last `bottomInset` points must never host keys. Layout itself always reads the real
+    /// `bounds.height`, so the keyboard can never be left shorter than the space granted.
+    func configure(landscape: Bool, bottomInset: CGFloat) {
+        let newHeader: CGFloat = landscape ? 44 : 52
+        let newScale: CGFloat = landscape ? 0.80 : 0.92
+        let safeInset = max(0, bottomInset)
+        let changed = abs(headerHeight - newHeader) > 0.5 ||
+            abs(self.bottomInset - safeInset) > 0.5 ||
+            isLandscapeLayout != landscape
         headerHeight = newHeader
-        bodyHeight = newBody
+        self.bottomInset = safeInset
+        isLandscapeLayout = landscape
+        catOverlay.setCatScale(newScale)
         catOverlay.setHeaderHeight(headerHeight)
-        catOverlay.setCatScale(landscape ? 0.84 : 1.0)
-        keyboardView.setCompactLandscape(landscape)
-        if let active = activePanel { showPanel(active) }
-        setNeedsLayout()
-    }
-
-    /// Fits the keyboard to the height iOS actually grants the extension.
-    /// iOS 26 reserves a bottom system bar (globe / dictation) and can hand us less than
-    /// `preferredContentSize`; pinning a fixed 280pt height clipped the bottom key row.
-    func setAvailableHeight(_ total: CGFloat, landscape: Bool) {
-        guard total > 80 else { return }
-        let newHeader: CGFloat = landscape ? 42 : 48
-        let newBody = max(132, total - newHeader)
-        guard abs(headerHeight - newHeader) > 0.5 || abs(bodyHeight - newBody) > 0.5 else { return }
-        headerHeight = newHeader
-        bodyHeight = newBody
-        catOverlay.setHeaderHeight(headerHeight)
-        catOverlay.setCatScale(landscape ? 0.84 : 1.0)
-        keyboardView.setCompactLandscape(landscape)
-        if let active = activePanel { showPanel(active) }
+        if changed {
+            keyboardView.setCompactLandscape(landscape)
+            if let active = activePanel { showPanel(active) }
+        }
         setNeedsLayout()
     }
 
@@ -98,8 +88,7 @@ final class CatKeyboardContainer: UIView {
 
     private func setupViews() {
         let landscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
-        headerHeight = landscape ? 42 : 48
-        bodyHeight = landscape ? 168 : 224
+        headerHeight = landscape ? 44 : 52
 
         addSubview(headerFrame)
         headerFrame.addSubview(toolbarRow)
@@ -112,7 +101,7 @@ final class CatKeyboardContainer: UIView {
         addSubview(catOverlay)
 
         catOverlay.setHeaderHeight(headerHeight)
-        catOverlay.setCatScale(landscape ? 0.84 : 1.0)
+        catOverlay.setCatScale(landscape ? 0.80 : 0.92)
         catOverlay.setSkin(CatSkinStore.shared.skin)
         catOverlay.setDarkMode(isDarkMode)
         catOverlay.setPasswordMode(CatSkinStore.shared.isPrivacyMode)
@@ -153,17 +142,23 @@ final class CatKeyboardContainer: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
+        // Always derive the key area from the real bounds so rotations and late height
+        // changes from iOS resize the keys instead of leaving the keyboard half-empty.
+        let usable = max(120, bounds.height - bottomInset)
+        let bodyH = max(120, usable - headerHeight)
+
         headerFrame.frame = CGRect(x: 0, y: 0, width: w, height: headerHeight)
         toolbarRow.frame = headerFrame.bounds
         panelHeaderRow.frame = headerFrame.bounds
         candidateColumn.frame = headerFrame.bounds
-        bodyStack.frame = CGRect(x: 0, y: headerHeight, width: w, height: bodyHeight)
+        bodyStack.frame = CGRect(x: 0, y: headerHeight, width: w, height: bodyH)
         keyboardView.frame = bodyStack.bounds
         panelScroll.frame = bodyStack.bounds
         catOverlay.frame = bounds
-        // Cat sits in the free slot between the left logo and the right-hand tool cluster.
-        let rightCluster: CGFloat = 4 * 40 + 4
-        let catCenter = max(56, (46 + (w - rightCluster)) / 2)
+        // Cat sits centered in the free gap between the left logo and the right tool cluster.
+        let iconW: CGFloat = 44
+        let rightCluster = 4 * iconW + 4
+        let catCenter = max(60, (52 + (w - rightCluster)) / 2)
         catOverlay.setCatCenterX(catCenter)
 
         layoutToolbar()
@@ -175,11 +170,11 @@ final class CatKeyboardContainer: UIView {
     private func layoutToolbar() {
         let w = toolbarRow.bounds.width
         let h = toolbarRow.bounds.height
-        let iconW: CGFloat = 40
+        let iconW: CGFloat = 44
         let iconH: CGFloat = 36
         let y = (h - iconH) / 2
 
-        settingsBtn.frame = CGRect(x: 6, y: y, width: 40, height: iconH)
+        settingsBtn.frame = CGRect(x: 6, y: y, width: iconW, height: iconH)
         let cluster: [ToolbarIconView] = [kbBtn, catBtn, emojiBtn, hideBtn]
         for (idx, icon) in cluster.enumerated() {
             let x = w - CGFloat(cluster.count - idx) * iconW - 2
@@ -193,24 +188,24 @@ final class CatKeyboardContainer: UIView {
         let h = panelHeaderRow.bounds.height
         let iconH: CGFloat = 36
         let y = (h - iconH) / 2
-        panelBackBtn.frame = CGRect(x: 6, y: y, width: 40, height: iconH)
-        panelHideBtn.frame = CGRect(x: w - 42, y: y, width: 40, height: iconH)
-        panelTitleLabel.frame = CGRect(x: 48, y: y, width: max(0, w - 96), height: iconH)
+        panelBackBtn.frame = CGRect(x: 6, y: y, width: 44, height: iconH)
+        panelHideBtn.frame = CGRect(x: w - 46, y: y, width: 44, height: iconH)
+        panelTitleLabel.frame = CGRect(x: 56, y: y, width: max(0, w - 108), height: iconH)
     }
 
     private func layoutCandidateBar() {
         let w = candidateColumn.bounds.width
-        pinyinPreviewLabel.frame = CGRect(x: 10, y: 1, width: w - 60, height: 16)
+        pinyinPreviewLabel.frame = CGRect(x: 12, y: 3, width: w - 64, height: 16)
         let hideW: CGFloat = 34
-        hideCandidateBtn.frame = CGRect(x: w - hideW - 4, y: 15, width: hideW, height: 30)
-        candidateScroll.frame = CGRect(x: 6, y: 15, width: w - hideW - 10, height: 30)
+        hideCandidateBtn.frame = CGRect(x: w - hideW - 4, y: 9, width: hideW, height: 34)
+        candidateScroll.frame = CGRect(x: 8, y: 15, width: w - hideW - 14, height: 32)
         // Measure from stored widths so the scroll content never depends on Auto Layout timing.
         // The stack itself must be exactly as wide as its buttons (required width constraints),
         // while the scroll view's contentSize may be wider to fill the viewport.
         let stackW = candidateWidths.reduce(CGFloat(0), +) +
             CGFloat(max(0, candidateWidths.count - 1)) * candidateStack.spacing
-        candidateStack.frame = CGRect(x: 0, y: 0, width: stackW, height: 30)
-        candidateScroll.contentSize = CGSize(width: max(candidateScroll.bounds.width, stackW), height: 30)
+        candidateStack.frame = CGRect(x: 0, y: 0, width: stackW, height: 32)
+        candidateScroll.contentSize = CGSize(width: max(candidateScroll.bounds.width, stackW), height: 32)
     }
 
     private func buildToolbar() {
@@ -286,7 +281,10 @@ final class CatKeyboardContainer: UIView {
         for icon in toolbarIcons {
             icon.iconColor = colors.toolbarIcon
             icon.pillColor = nil
+            icon.circleColor = isDarkMode ? UIColor(hex: "#2B2F38") : UIColor.white
         }
+        panelBackBtn.circleColor = isDarkMode ? UIColor(hex: "#2B2F38") : UIColor.white
+        panelHideBtn.circleColor = isDarkMode ? UIColor(hex: "#2B2F38") : UIColor.white
         if let active = activePanel { showPanel(active) }
         setNeedsLayout()
     }
@@ -354,16 +352,16 @@ final class CatKeyboardContainer: UIView {
         for (idx, cand) in candidates.enumerated() {
             let btn = UIButton(type: .system)
             btn.setTitle(cand.text, for: .normal)
-            btn.titleLabel?.font = UIFont.systemFont(ofSize: idx == 0 ? 17 : 16)
+            btn.titleLabel?.font = UIFont.systemFont(ofSize: idx == 0 ? 18.5 : 17.5)
             btn.backgroundColor = idx == 0 ? colors.firstCandidateBg : .clear
             btn.setTitleColor(idx == 0 ? colors.firstCandidateText : colors.candidateText, for: .normal)
-            btn.layer.cornerRadius = 7
+            btn.layer.cornerRadius = 8
             btn.tag = idx
             btn.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
-            let width = min(max(36, CGFloat(cand.text.count * 19) + 16), 120)
+            let width = min(max(38, CGFloat(cand.text.count * 20) + 18), 132)
             candidateWidths.append(width)
             btn.widthAnchor.constraint(equalToConstant: width).isActive = true
-            btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
             candidateStack.addArrangedSubview(btn)
         }
         candidateScroll.contentOffset = .zero
@@ -392,6 +390,9 @@ final class CatKeyboardContainer: UIView {
         candidateColumn.isHidden = !showCandidates
         toolbarRow.isHidden = showCandidates || activePanel != nil
         panelHeaderRow.isHidden = showCandidates || activePanel == nil
+        // The cat lives in the header; hide it while the candidate strip or a panel owns
+        // that strip so the mascot never sits on top of pinyin text.
+        catOverlay.alpha = (showCandidates || activePanel != nil) ? 0 : 1
         setNeedsLayout()
     }
 
@@ -427,6 +428,7 @@ final class CatKeyboardContainer: UIView {
         candidateColumn.isHidden = true
         toolbarRow.isHidden = true
         panelHeaderRow.isHidden = false
+        catOverlay.alpha = 0
         panelTitleLabel.text = ["layouts": copy.panelLayouts, "settings": copy.panelSettings,
                                 "cats": copy.panelCats, "emoji": copy.panelEmoji][name] ?? ""
 

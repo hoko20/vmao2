@@ -58,7 +58,7 @@ final class KeyboardViewController: UIInputViewController {
             container.topAnchor.constraint(equalTo: view.topAnchor),
             container.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        preferredContentSize = CGSize(width: max(UIScreen.main.bounds.width, 320), height: 300)
+        preferredContentSize = CGSize(width: max(UIScreen.main.bounds.width, 320), height: 372)
         container.clipsToBounds = true
 
         container.onKeyPressed = { [weak self] key in self?.handleKey(key) }
@@ -115,10 +115,12 @@ final class KeyboardViewController: UIInputViewController {
         guard bounds.height > 80 else { return }
         let sceneLandscape = view.window?.windowScene?.interfaceOrientation.isLandscape
         let landscape = sceneLandscape ?? (bounds.width > bounds.height)
-        // Fit whatever height iOS actually granted: iOS 26 reserves a bottom system bar
-        // (globe / dictation) and hands the extension less than preferredContentSize.
-        container.setAvailableHeight(bounds.height, landscape: landscape)
-        let desiredHeight: CGFloat = landscape ? 240 : 300
+        // iOS 26 draws the globe / dictation dock inside the extension's bounds. Reserve it
+        // explicitly so the bottom key row is never covered, and ask for a WeChat-sized
+        // keyboard (rows ~46pt) instead of the cramped 300pt request that shrank keys.
+        let dock = max(view.safeAreaInsets.bottom, landscape ? 28 : 42)
+        container.configure(landscape: landscape, bottomInset: dock)
+        let desiredHeight: CGFloat = landscape ? 280 : 372
         if abs(preferredContentSize.height - desiredHeight) > 0.5 ||
             abs(preferredContentSize.width - bounds.width) > 0.5 {
             preferredContentSize = CGSize(width: bounds.width, height: desiredHeight)

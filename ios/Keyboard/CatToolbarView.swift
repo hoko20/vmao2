@@ -10,6 +10,8 @@ final class ToolbarIconView: UIView {
     var iconType: IconType
     var iconColor: UIColor = UIColor(hex: "#2C2F36") { didSet { setNeedsDisplay() } }
     var pillColor: UIColor? = nil { didSet { setNeedsDisplay() } }
+    /// WeChat-style round button plate behind the glyph (nil = bare glyph).
+    var circleColor: UIColor? = nil { didSet { setNeedsDisplay() } }
     var isMuted: Bool = false { didSet { setNeedsDisplay() } }
     var isNineGridBadge: Bool = false { didSet { setNeedsDisplay() } }
     var onTap: (() -> Void)?
@@ -35,6 +37,13 @@ final class ToolbarIconView: UIView {
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         let cx = bounds.midX, cy = bounds.midY
+
+        if let circle = circleColor {
+            let r: CGFloat = min(18, min(bounds.width, bounds.height) / 2)
+            ctx.setFillColor(circle.cgColor)
+            ctx.addEllipse(in: CGRect(x: cx - r, y: cy - r, width: 2 * r, height: 2 * r))
+            ctx.fillPath()
+        }
 
         if let pill = pillColor {
             ctx.setFillColor(pill.cgColor)
