@@ -190,13 +190,15 @@ final class CatKeyboardView: UIView {
         "zxcvbnm".forEach { r3.append(makeLetterKey($0)) }
         r3.append(KeySpec(code: .backspace, label: "⌫", weight: 1.48, isFunction: true))
 
+        // WeChat-style bottom row: [123] [，] [空格] [。] [中/英] [发送]
         let r4 = [
-            KeySpec(code: .modeSymbols, label: "123", weight: 1.55, isFunction: true),
-            KeySpec(code: .comma, label: chineseUppercase ? "，" : ",", weight: 1.0),
+            KeySpec(code: .modeSymbols, label: "123", weight: 1.35, isFunction: true),
+            KeySpec(code: .comma, label: chineseUppercase ? "，" : ",", weight: 0.95),
             KeySpec(code: .space, label: (!chineseUppercase && copy.lang == .en) ? copy.keySpace : "",
-                    value: " ", weight: 3.85),
-            KeySpec(code: .langToggle, label: "中/英", weight: 1.45, isFunction: true),
-            KeySpec(code: .action, label: actionLabel, weight: 2.15, isAction: true)
+                    value: " ", weight: 3.55),
+            KeySpec(code: .comma, label: chineseUppercase ? "。" : ".", weight: 0.95),
+            KeySpec(code: .langToggle, label: "中/英", weight: 1.2, isFunction: true),
+            KeySpec(code: .action, label: actionLabel, weight: 2.0, isAction: true)
         ]
         return [r1, r2, r3, r4]
     }
@@ -242,6 +244,7 @@ final class CatKeyboardView: UIView {
             KeySpec(code: .modeSymbols, label: copy.keySymbols, weight: 0.95, isFunction: true),
             KeySpec(code: .comma, label: "，", weight: 0.95),
             KeySpec(code: .space, label: copy.keySpace, value: " ", weight: 2.50),
+            KeySpec(code: .comma, label: "。", weight: 0.95),
             KeySpec(code: .langToggle, label: "中/英", weight: 1.15, isFunction: true),
             KeySpec(code: .action, label: actionLabel, weight: 1.35, isAction: true)
         ]
@@ -284,11 +287,11 @@ final class CatKeyboardView: UIView {
         let w = size.width, h = size.height
         guard w > 0, h > 0, !rows.isEmpty else { return }
         let isNineGrid = (!isSymbolsMode && layoutMode == .pinyin9)
-        let padX: CGFloat = isNineGrid ? 7 : 6
+        let padX: CGFloat = isNineGrid ? 6 : 5
         let padTop: CGFloat = 5
-        let padBottom: CGFloat = 7
-        let hGap: CGFloat = isNineGrid ? 6.5 : 5.8
-        let vGap: CGFloat = isNineGrid ? 7.5 : 9.0
+        let padBottom: CGFloat = 8
+        let hGap: CGFloat = isNineGrid ? 5.8 : 5.2
+        let vGap: CGFloat = isNineGrid ? 7.5 : 8.0
         let rowCount = CGFloat(rows.count)
         let rowHeight = (h - padTop - padBottom - vGap * (rowCount - 1)) / rowCount
 
@@ -312,8 +315,8 @@ final class CatKeyboardView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
-        let corner: CGFloat = 7.5
-        let shadowOffset: CGFloat = 1.1
+        let corner: CGFloat = 6.5
+        let shadowOffset: CGFloat = 0.9
 
         for row in rows {
             for box in row {
@@ -353,8 +356,9 @@ final class CatKeyboardView: UIView {
                     if !spec.label.isEmpty { drawText(spec.label, atX: cx, atY: cy, size: 13.5,
                                                       color: colors.pinyinText.withAlphaComponent(0.57), bold: false) }
                 case .comma:
-                    let optical: CGFloat = spec.label == "，" ? 2.0 : -1.6
-                    drawText(spec.label, atX: cx + optical, atY: cy - 1.6, size: 20, color: colors.keyText, bold: false)
+                    let isCJK = spec.label == "，" || spec.label == "。"
+                    drawText(spec.label, atX: cx + (isCJK ? 1.6 : 0), atY: cy - (isCJK ? 2.6 : 1.2),
+                             size: 20, color: colors.keyText, bold: false)
                 case .t9Digit, .t9Punct:
                     drawText(spec.label, atX: cx, atY: cy + 3.0,
                              size: spec.code == .t9Digit ? 17.5 : 15, color: colors.keyText, bold: false)

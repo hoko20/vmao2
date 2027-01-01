@@ -14,7 +14,6 @@ final class KeyboardViewController: UIInputViewController {
     private let soundEngine = CatSoundEngine()
     private let pinyinEngine = OfflinePinyinEngine()
     private var container: CatKeyboardContainer!
-    private var containerHeightConstraint: NSLayoutConstraint!
 
     private var composingBuffer = ""
     private var pinnedT9Syllable: String? = nil
@@ -53,14 +52,13 @@ final class KeyboardViewController: UIInputViewController {
         container = CatKeyboardContainer(soundEngine: soundEngine)
         container.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(container)
-        containerHeightConstraint = container.heightAnchor.constraint(equalToConstant: 280)
         NSLayoutConstraint.activate([
             container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             container.topAnchor.constraint(equalTo: view.topAnchor),
-            containerHeightConstraint
+            container.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
-        preferredContentSize = CGSize(width: view.bounds.width, height: 280)
+        preferredContentSize = CGSize(width: max(UIScreen.main.bounds.width, 320), height: 300)
         container.clipsToBounds = true
 
         container.onKeyPressed = { [weak self] key in self?.handleKey(key) }
@@ -113,13 +111,17 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        let bounds = view.bounds
+        guard bounds.height > 80 else { return }
         let sceneLandscape = view.window?.windowScene?.interfaceOrientation.isLandscape
-        let landscape = sceneLandscape ?? (UIScreen.main.bounds.width > UIScreen.main.bounds.height)
-        container.setCompactLandscape(landscape)
-        let height = container.preferredHeight
-        if abs(containerHeightConstraint.constant - height) > 0.5 {
-            containerHeightConstraint.constant = height
-            preferredContentSize = CGSize(width: view.bounds.width, height: height)
+        let landscape = sceneLandscape ?? (bounds.width > bounds.height)
+        // Fit whatever height iOS actually granted: iOS 26 reserves a bottom system bar
+        // (globe / dictation) and hands the extension less than preferredContentSize.
+        container.setAvailableHeight(bounds.height, landscape: landscape)
+        let desiredHeight: CGFloat = landscape ? 240 : 300
+        if abs(preferredContentSize.height - desiredHeight) > 0.5 ||
+            abs(preferredContentSize.width - bounds.width) > 0.5 {
+            preferredContentSize = CGSize(width: bounds.width, height: desiredHeight)
         }
     }
 

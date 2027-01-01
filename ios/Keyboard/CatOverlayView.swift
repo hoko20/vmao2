@@ -17,6 +17,7 @@ final class CatOverlayView: UIView {
 
     private var catCenterX: CGFloat = 0
     private var catCenterY: CGFloat = 0
+    private var catCenterXOverride: CGFloat? = nil
     private var headerHeightPt: CGFloat = 56
     private var catScale: CGFloat = 1
 
@@ -88,8 +89,20 @@ final class CatOverlayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        catCenterX = bounds.width * 0.812
+        catCenterX = catCenterXOverride ?? bounds.width * 0.812
         catCenterY = headerHeightPt * 0.54
+        resetPawRestPositions()
+        setNeedsDisplay()
+    }
+
+    /// Places the cat under the toolbar's free slot (between the logo and the right-hand tools).
+    func setCatCenterX(_ x: CGFloat) {
+        if let old = catCenterXOverride, abs(old - x) < 0.5 {
+            catCenterX = x
+            return
+        }
+        catCenterXOverride = x
+        catCenterX = x
         resetPawRestPositions()
         setNeedsDisplay()
     }

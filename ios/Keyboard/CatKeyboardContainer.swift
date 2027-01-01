@@ -39,12 +39,13 @@ final class CatKeyboardContainer: UIView {
     private var kbBtn: ToolbarIconView!
     private var catBtn: ToolbarIconView!
     private var emojiBtn: ToolbarIconView!
-    private var soundBtn: ToolbarIconView!
+    private var hideBtn: ToolbarIconView!
+    private var soundBtn: ToolbarIconView?
     private var toolbarIcons: [ToolbarIconView] = []
     private var activePanel: String? = nil
     private var savedModeBeforeAutoEnglish: KeyboardLayoutMode? = nil
 
-    private var headerHeight: CGFloat = 56
+    private var headerHeight: CGFloat = 48
     private var bodyHeight: CGFloat = 224
 
     /// Total keyboard height for the current orientation (header + key area).
@@ -52,9 +53,26 @@ final class CatKeyboardContainer: UIView {
 
     /// Recomputes header/key metrics when the device rotates while the keyboard is visible.
     func setCompactLandscape(_ landscape: Bool) {
-        let newHeader: CGFloat = landscape ? 46 : 56
+        let newHeader: CGFloat = landscape ? 42 : 48
         let newBody: CGFloat = landscape ? 168 : 224
         guard abs(headerHeight - newHeader) > 0.5 else { return }
+        headerHeight = newHeader
+        bodyHeight = newBody
+        catOverlay.setHeaderHeight(headerHeight)
+        catOverlay.setCatScale(landscape ? 0.84 : 1.0)
+        keyboardView.setCompactLandscape(landscape)
+        if let active = activePanel { showPanel(active) }
+        setNeedsLayout()
+    }
+
+    /// Fits the keyboard to the height iOS actually grants the extension.
+    /// iOS 26 reserves a bottom system bar (globe / dictation) and can hand us less than
+    /// `preferredContentSize`; pinning a fixed 280pt height clipped the bottom key row.
+    func setAvailableHeight(_ total: CGFloat, landscape: Bool) {
+        guard total > 80 else { return }
+        let newHeader: CGFloat = landscape ? 42 : 48
+        let newBody = max(132, total - newHeader)
+        guard abs(headerHeight - newHeader) > 0.5 || abs(bodyHeight - newBody) > 0.5 else { return }
         headerHeight = newHeader
         bodyHeight = newBody
         catOverlay.setHeaderHeight(headerHeight)
@@ -80,7 +98,7 @@ final class CatKeyboardContainer: UIView {
 
     private func setupViews() {
         let landscape = UIScreen.main.bounds.width > UIScreen.main.bounds.height
-        headerHeight = landscape ? 46 : 56
+        headerHeight = landscape ? 42 : 48
         bodyHeight = landscape ? 168 : 224
 
         addSubview(headerFrame)
@@ -118,12 +136,14 @@ final class CatKeyboardContainer: UIView {
         panelStack.spacing = 6
         panelStack.alignment = .fill
         panelStack.translatesAutoresizingMaskIntoConstraints = false
+        let contentGuide = panelScroll.contentLayoutGuide
+        let frameGuide = panelScroll.frameLayoutGuide
         NSLayoutConstraint.activate([
-            panelStack.topAnchor.constraint(equalTo: panelScroll.topAnchor, constant: 4),
-            panelStack.leadingAnchor.constraint(equalTo: panelScroll.leadingAnchor, constant: 8),
-            panelStack.trailingAnchor.constraint(equalTo: panelScroll.trailingAnchor, constant: -8),
-            panelStack.bottomAnchor.constraint(equalTo: panelScroll.bottomAnchor, constant: -6),
-            panelStack.widthAnchor.constraint(equalTo: panelScroll.widthAnchor, constant: -16)
+            panelStack.topAnchor.constraint(equalTo: contentGuide.topAnchor, constant: 4),
+            panelStack.leadingAnchor.constraint(equalTo: contentGuide.leadingAnchor, constant: 8),
+            panelStack.trailingAnchor.constraint(equalTo: contentGuide.trailingAnchor, constant: -8),
+            panelStack.bottomAnchor.constraint(equalTo: contentGuide.bottomAnchor, constant: -6),
+            panelStack.widthAnchor.constraint(equalTo: frameGuide.widthAnchor, constant: -16)
         ])
 
         updateCandidateVisibility()
@@ -141,49 +161,49 @@ final class CatKeyboardContainer: UIView {
         keyboardView.frame = bodyStack.bounds
         panelScroll.frame = bodyStack.bounds
         catOverlay.frame = bounds
+        // Cat sits in the free slot between the left logo and the right-hand tool cluster.
+        let rightCluster: CGFloat = 4 * 40 + 4
+        let catCenter = max(56, (46 + (w - rightCluster)) / 2)
+        catOverlay.setCatCenterX(catCenter)
 
-        layoutToolbarWeights()
+        layoutToolbar()
         layoutPanelHeaderWeights()
         layoutCandidateBar()
     }
 
-    // Toolbar weights: 5 x 1.425 + catSlot 1.95 + hide 0.925 = 10.0
-    private func layoutToolbarWeights() {
-        let weights: [CGFloat] = [1.425, 1.425, 1.425, 1.425, 1.425, 1.95, 0.925]
-        let total = weights.reduce(0, +)
+    // WeChat-style bar: logo on the left, tool cluster (layout / skin / emoji / hide) on the right.
+    private func layoutToolbar() {
         let w = toolbarRow.bounds.width
-        let h: CGFloat = 36
-        let y = (toolbarRow.bounds.height - h) / 2
-        var x: CGFloat = 0
-        let views = toolbarRow.subviews
-        for (idx, weight) in weights.enumerated() where idx < views.count {
-            let cw = w * weight / total
-            views[idx].frame = CGRect(x: x, y: y, width: cw, height: h)
-            x += cw
+        let h = toolbarRow.bounds.height
+        let iconW: CGFloat = 40
+        let iconH: CGFloat = 36
+        let y = (h - iconH) / 2
+
+        settingsBtn.frame = CGRect(x: 6, y: y, width: 40, height: iconH)
+        let cluster: [ToolbarIconView] = [kbBtn, catBtn, emojiBtn, hideBtn]
+        for (idx, icon) in cluster.enumerated() {
+            let x = w - CGFloat(cluster.count - idx) * iconW - 2
+            icon.frame = CGRect(x: x, y: y, width: iconW, height: iconH)
         }
+        soundBtn?.frame = .zero
     }
 
     private func layoutPanelHeaderWeights() {
-        let weights: [CGFloat] = [1.425, 5.70, 1.95, 0.925]
-        let total = weights.reduce(0, +)
         let w = panelHeaderRow.bounds.width
-        let h: CGFloat = 36
-        let y = (panelHeaderRow.bounds.height - h) / 2
-        var x: CGFloat = 0
-        let views = [panelBackBtn, panelTitleLabel, UIView(), panelHideBtn]
-        for (idx, weight) in weights.enumerated() {
-            let cw = w * weight / total
-            views[idx].frame = CGRect(x: x, y: y, width: cw, height: h)
-            x += cw
-        }
+        let h = panelHeaderRow.bounds.height
+        let iconH: CGFloat = 36
+        let y = (h - iconH) / 2
+        panelBackBtn.frame = CGRect(x: 6, y: y, width: 40, height: iconH)
+        panelHideBtn.frame = CGRect(x: w - 42, y: y, width: 40, height: iconH)
+        panelTitleLabel.frame = CGRect(x: 48, y: y, width: max(0, w - 96), height: iconH)
     }
 
     private func layoutCandidateBar() {
         let w = candidateColumn.bounds.width
-        pinyinPreviewLabel.frame = CGRect(x: 8, y: 1, width: w - 104, height: 18)
+        pinyinPreviewLabel.frame = CGRect(x: 10, y: 1, width: w - 60, height: 16)
         let hideW: CGFloat = 34
-        hideCandidateBtn.frame = CGRect(x: w - hideW, y: 19, width: hideW, height: 30)
-        candidateScroll.frame = CGRect(x: 4, y: 19, width: w - hideW - 4, height: 30)
+        hideCandidateBtn.frame = CGRect(x: w - hideW - 4, y: 15, width: hideW, height: 30)
+        candidateScroll.frame = CGRect(x: 6, y: 15, width: w - hideW - 10, height: 30)
         // Measure from stored widths so the scroll content never depends on Auto Layout timing.
         // The stack itself must be exactly as wide as its buttons (required width constraints),
         // while the scroll view's contentSize may be wider to fill the viewport.
@@ -205,6 +225,8 @@ final class CatKeyboardContainer: UIView {
             return icon
         }
 
+        // WeChat-style: the left icon is the quick-panel entry (logo slot), the right cluster
+        // holds keyboards / cat skins / emoji / hide. Sound now lives inside the settings panel.
         settingsBtn = addIcon(.settings) { [weak self] in self?.togglePanel("settings") }
         kbBtn = addIcon(.keyboard) { [weak self] in
             guard let self = self else { return }
@@ -212,15 +234,7 @@ final class CatKeyboardContainer: UIView {
         }
         catBtn = addIcon(.catSkin) { [weak self] in self?.togglePanel("cats") }
         emojiBtn = addIcon(.smile) { [weak self] in self?.togglePanel("emoji") }
-        soundBtn = addIcon(.sound) { [weak self] in
-            guard let self = self else { return }
-            CatSkinStore.shared.isSoundEnabled.toggle()
-            self.soundBtn.isMuted = !CatSkinStore.shared.isSoundEnabled
-            if self.activePanel == "settings" { self.showPanel("settings") }
-        }
-        soundBtn.isMuted = !CatSkinStore.shared.isSoundEnabled
-        toolbarRow.addSubview(UIView()) // cat stage slot at 81.2%
-        _ = addIcon(.hideKb) { [weak self] in self?.onHideKeyboardRequested?() }
+        hideBtn = addIcon(.hideKb) { [weak self] in self?.onHideKeyboardRequested?() }
         syncKeyboardIconBadge()
     }
 
@@ -236,7 +250,6 @@ final class CatKeyboardContainer: UIView {
         }
         panelHeaderRow.addSubview(panelBackBtn)
         panelHeaderRow.addSubview(panelTitleLabel)
-        panelHeaderRow.addSubview(UIView())
         panelHeaderRow.addSubview(panelHideBtn)
     }
 
@@ -409,6 +422,8 @@ final class CatKeyboardContainer: UIView {
             return
         }
         keyboardView.isHidden = true
+        panelScroll.isHidden = false
+        panelScroll.contentOffset = .zero
         candidateColumn.isHidden = true
         toolbarRow.isHidden = true
         panelHeaderRow.isHidden = false
@@ -429,7 +444,7 @@ final class CatKeyboardContainer: UIView {
             let tiles: [(String, String, Bool, () -> Void)] = [
                 (copy.setSound, store.isSoundEnabled ? copy.stateOn : copy.stateMuted, store.isSoundEnabled, {
                     store.isSoundEnabled.toggle()
-                    self.soundBtn.isMuted = !store.isSoundEnabled
+                    self.soundBtn?.isMuted = !store.isSoundEnabled
                 }),
                 (copy.setHaptic, store.isHapticEnabled ? copy.stateOn : copy.stateOff, store.isHapticEnabled, {
                     store.isHapticEnabled.toggle()
