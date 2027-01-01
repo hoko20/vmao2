@@ -294,7 +294,6 @@ final class CatKeyboardView: UIView {
 
         for (rowIndex, row) in rows.enumerated() {
             let top = padTop + CGFloat(rowIndex) * (rowHeight + vGap)
-            let bottom = top + rowHeight
             let totalWeight = row.reduce(CGFloat(0)) { $0 + $1.spec.weight }
             let sideExtra: CGFloat = (!isSymbolsMode && !isNineGrid && rowIndex == 1)
                 ? (w - padX * 2) * 0.048 : 0

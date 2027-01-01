@@ -220,7 +220,7 @@ final class CatKeyboardContainer: UIView {
         }
         soundBtn.isMuted = !CatSkinStore.shared.isSoundEnabled
         toolbarRow.addSubview(UIView()) // cat stage slot at 81.2%
-        addIcon(.hideKb) { [weak self] in self?.onHideKeyboardRequested?() }
+        _ = addIcon(.hideKb) { [weak self] in self?.onHideKeyboardRequested?() }
         syncKeyboardIconBadge()
     }
 

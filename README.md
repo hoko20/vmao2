@@ -26,13 +26,24 @@ ios/
 
 ## 环境要求
 
-- macOS + Xcode 15 及以上（当前仓库只包含源码，未提交编译产物；IPA 必须在 Mac 上编译签名）
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen)：`brew install xcodegen`
+- 想直接拿到 IPA：**不需要本地 Mac**，仓库已配置 GitHub Actions（`macos-15` runner），每次推送 `ios/**` 自动编译并产出未签名 IPA（见下一节）。
+- 想本地编译或签名：macOS + Xcode 15 及以上，以及 [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）。
 - Apple 开发者签名（二选一）：
   - **付费 Apple Developer Program（$99/年）**：App Group `group.com.catime.keyboard` + Ad-hoc / TestFlight / App Store，证书有效期 1 年、Ad-hoc 可注册 100 台设备。
   - **免费 Apple ID（Personal Team）**：每 7 天需重签，最多 3 台设备 / 3 个侧载 App（主 App + 键盘扩展占 2 个槽位）。若 Xcode 报 `doesn't include the App Groups capability`，删除 `App/CatKeyboard.entitlements` 和 `Keyboard/CatKeyboardExtension.entitlements` 里的 `com.apple.security.application-groups` 后即可编译安装；此时宿主 App 与键盘各自本地保存设置，不同步，其余功能不受影响。
 
-## 编译与导出 IPA（付费账号）
+## 云端自动构建（GitHub Actions）
+
+工作流文件：`.github/workflows/build-ios.yml`。触发条件：推送到 `main` 且改动涉及 `ios/**` 或工作流本身；也可在 Actions 页手动 `workflow_dispatch`。流程为 `xcodegen generate` → `xcodebuild`（iphoneos Release，`CODE_SIGNING_ALLOWED=NO`）→ 打包 `Payload/CatKeyboard.app`（内嵌 `PlugIns/CatKeyboardExtension.appex`）→ 上传产物。
+
+每次构建产出两处可下载文件：
+
+- **Releases**：`ios-build-<run_number>` 预发布标签，内含 `CatKeyboard-unsigned.ipa`（约 0.9 MB）
+- **Actions → 对应 run → Artifacts**：`CatKeyboard-unsigned-ipa-<run_number>`
+
+该 IPA 为 **arm64 未签名包**，在 Windows 上用 Sideloadly / AltStore 重签即可安装到未越狱设备（免费 Apple ID 每 7 天续签；付费证书可签发 1 年）。重签时不要勾选移除扩展，否则设置里看不到猫咪输入法。
+
+## 编译与导出 IPA（付费账号，本地 Mac）
 
 ```bash
 cd ios
