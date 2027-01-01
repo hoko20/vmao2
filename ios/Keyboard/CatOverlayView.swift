@@ -20,11 +20,13 @@ final class CatOverlayView: UIView {
     private var headerHeightPt: CGFloat = 56
     private var catScale: CGFloat = 1
 
-    private let headRadiusX: CGFloat = 18.5
-    private let pawStrokeWidth: CGFloat = 6.8
-    private let shoulderOffsetX: CGFloat = 8.8
-    private let shoulderOffsetY: CGFloat = 11.5
-    private let hangPawLength: CGFloat = 27.5
+    // Kept in Float space because every paw/particle model stores Float (1:1 with the Kotlin
+    // Float math); converted to CGFloat only at CoreGraphics call sites.
+    private let headRadiusX: Float = 18.5
+    private let pawStrokeWidth: Float = 6.8
+    private let shoulderOffsetX: Float = 8.8
+    private let shoulderOffsetY: Float = 11.5
+    private let hangPawLength: Float = 27.5
 
     private var skin: CatSkin = .black
     private var posture: CatPosture = .idleSit
@@ -182,7 +184,7 @@ final class CatOverlayView: UIView {
 
         let dx = keyX - Float(catCenterX)
         let dy = keyY - Float(catCenterY)
-        let dist = max(1, hypot(dx, dy))
+        let dist = max(Float(1), (dx * dx + dy * dy).squareRoot())
         gazeTargetX = max(-1, min(1, dx / dist))
         gazeTargetY = max(-0.4, min(1, dy / dist))
 
@@ -426,7 +428,7 @@ final class CatOverlayView: UIView {
             drawElasticPaw(in: ctx, paw: leftPaw)
             drawElasticPaw(in: ctx, paw: rightPaw)
         }
-        let sitScale = isPasswordMode ? 1 : (1 - postureBlend)
+        let sitScale: CGFloat = isPasswordMode ? 1 : CGFloat(1 - postureBlend)
         drawer.drawCatBodyAndFace(
             in: ctx, skin: skin, cx: catCenterX, cy: catCenterY,
             scale: catScale, sitScale: sitScale, expression: expression,
@@ -436,35 +438,37 @@ final class CatOverlayView: UIView {
     }
 
     private func drawElasticPaw(in ctx: CGContext, paw: PawState) {
-        let anchorX = catCenterX + (paw.isRight ? shoulderOffsetX : -shoulderOffsetX)
-        let anchorY = catCenterY + shoulderOffsetY
-        let tipX = paw.tipX
-        let tipY = paw.phase == .rest ? anchorY + hangPawLength * postureBlend : paw.tipY
+        let anchorX: CGFloat = catCenterX + CGFloat(paw.isRight ? shoulderOffsetX : -shoulderOffsetX)
+        let anchorY: CGFloat = catCenterY + CGFloat(shoulderOffsetY)
+        let tipX: CGFloat = CGFloat(paw.tipX)
+        let tipY: CGFloat = paw.phase == .rest
+            ? anchorY + CGFloat(hangPawLength * postureBlend)
+            : CGFloat(paw.tipY)
 
         let path = CGMutablePath()
-        path.move(to: CGPoint(x: CGFloat(anchorX), y: CGFloat(anchorY)))
+        path.move(to: CGPoint(x: anchorX, y: anchorY))
         if paw.phase == .retracting {
-            let t = min(1, max(0, paw.elapsedMs / 120))
+            let t: Float = min(1, max(0, paw.elapsedMs / 120))
             let bendEnvelope = CGFloat(sin(Double(t) * .pi))
             let dx = tipX - anchorX
             let dy = tipY - anchorY
-            let len = max(1, hypot(dx, dy))
+            let len = max(CGFloat(1), (dx * dx + dy * dy).squareRoot())
             let nx = -dy / len
             let ny = dx / len
             let bendPt = min(26, len * 0.22) * bendEnvelope * CGFloat(paw.whipSign)
-            let ctrlX = CGFloat((anchorX + tipX) * 0.5) + nx * bendPt
-            let ctrlY = CGFloat((anchorY + tipY) * 0.5) + ny * bendPt
-            path.addQuadCurve(to: CGPoint(x: CGFloat(tipX), y: CGFloat(tipY)),
+            let ctrlX = (anchorX + tipX) * 0.5 + nx * bendPt
+            let ctrlY = (anchorY + tipY) * 0.5 + ny * bendPt
+            path.addQuadCurve(to: CGPoint(x: tipX, y: tipY),
                               control: CGPoint(x: ctrlX, y: ctrlY))
         } else if paw.phase == .rest {
             let curveDir: CGFloat = paw.isRight ? 1 : 0.7
-            let ctrlX = CGFloat(anchorX) + curveDir * 1.8
-            let ctrlY = CGFloat(anchorY + tipY) * 0.52
-            let endX = CGFloat(tipX) + (paw.isRight ? 0.6 : 1.2)
-            path.addQuadCurve(to: CGPoint(x: endX, y: CGFloat(tipY)),
+            let ctrlX = anchorX + curveDir * 1.8
+            let ctrlY = (anchorY + tipY) * 0.52
+            let endX = tipX + (paw.isRight ? 0.6 : 1.2)
+            path.addQuadCurve(to: CGPoint(x: endX, y: tipY),
                               control: CGPoint(x: ctrlX, y: ctrlY))
         } else {
-            path.addLine(to: CGPoint(x: CGFloat(tipX), y: CGFloat(tipY)))
+            path.addLine(to: CGPoint(x: tipX, y: tipY))
         }
 
         ctx.setLineCap(.round)
@@ -472,12 +476,12 @@ final class CatOverlayView: UIView {
         if skin.needsLightOutline || isDarkMode {
             let outline = skin == .black ? UIColor(hex: "#3D424F") : skin.outlineColor
             ctx.setStrokeColor(outline.cgColor)
-            ctx.setLineWidth(pawStrokeWidth + 2.0)
+            ctx.setLineWidth(CGFloat(pawStrokeWidth) + 2.0)
             ctx.addPath(path)
             ctx.strokePath()
         }
         ctx.setStrokeColor((paw.isRight ? skin.rightPawColor : skin.leftPawColor).cgColor)
-        ctx.setLineWidth(pawStrokeWidth)
+        ctx.setLineWidth(CGFloat(pawStrokeWidth))
         ctx.addPath(path)
         ctx.strokePath()
     }
@@ -532,9 +536,9 @@ final class CatOverlayView: UIView {
 
     private func drawComboPopup(in ctx: CGContext) {
         guard comboPopup.active else { return }
-        let t = min(1, max(0, comboPopup.ageMs / comboPopup.lifeMs))
-        let baseX = catCenterX - headRadiusX - 8
-        let baseY = catCenterY - 6 - 12 * t
+        let t: CGFloat = CGFloat(min(1, max(0, comboPopup.ageMs / comboPopup.lifeMs)))
+        let baseX: CGFloat = catCenterX - CGFloat(headRadiusX) - 8
+        let baseY: CGFloat = catCenterY - 6 - 12 * t
         let popScale: CGFloat = t < 0.18 ? (0.65 + 0.50 * CGFloat(sin(Double(t / 0.18) * .pi * 0.65))) : 1.0
         let mainAlpha: CGFloat = t > 0.55 ? (1 - (t - 0.55) / 0.45) : 1.0
 
