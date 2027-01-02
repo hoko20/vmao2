@@ -172,7 +172,10 @@ final class KeyboardViewController: UIInputViewController {
         let sceneLandscape = view.window?.windowScene?.interfaceOrientation.isLandscape
         let landscape = sceneLandscape ?? (bounds.width > bounds.height)
         catOverlay.setCatScale(landscape ? 0.80 : 0.92)
-        catOverlay.setCatCenterX(bounds.width * 0.812)
+        // Cat sits in the free slot between the left icon cluster
+        // (ends at 4 + 4*40 = 164) and the right cluster (starts at
+        // w - 84), so it never covers the sound / hide icons.
+        catOverlay.setCatCenterX((bounds.width + 80) / 2)
         let desired = clampedKeyboardHeight
         if abs(preferredContentSize.height - desired) > 0.5 ||
             abs(preferredContentSize.width - bounds.width) > 0.5 {

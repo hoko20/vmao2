@@ -116,6 +116,11 @@ final class QKTopBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // Rows must fill the bar: a zero-frame row would render its
+        // icons (no clipping) but hit-testing stops at its empty
+        // bounds, making every toolbar / candidate tap dead.
+        toolbarRow.frame = bounds
+        candidateRow.frame = bounds
         let w = bounds.width
         let iconW: CGFloat = 40
         let iconH: CGFloat = 38
