@@ -185,9 +185,8 @@ final class OfflinePinyinEngine {
         for (word, boost) in userBoost {
             stored[word] = max(stored[word] ?? 0, boost)
         }
-        let trimmed = Dictionary(stored
-            .sorted { $0.value > $1.value }
-            .prefix(200), uniquingKeysWith: { a, _ in a })
+        let sortedPairs = stored.sorted { $0.value > $1.value }
+        let trimmed = Dictionary(uniqueKeysWithValues: sortedPairs.prefix(200))
         defaults.set(trimmed, forKey: "pinyin_user_boost")
     }
 
@@ -505,8 +504,8 @@ extension OfflinePinyinEngine {
                 for len in stride(from: min(maxWordLen, input.count - start),
                                   through: 1, by: -1) {
                     let key = String(input[index..<input.index(index, offsetBy: len)])
+                    let bonus = 120 + 40 * key.count
                     if let entries = phraseMap[key], let best = entries.first {
-                        let bonus = 120 + 40 * key.count
                         next.append(SentencePath(
                             score: path.score + best.1 + bonus + (userBoost[best.0] ?? 0) / 2,
                             words: path.words + [best.0],
