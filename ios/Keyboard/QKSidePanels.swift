@@ -130,41 +130,104 @@ enum QKSidePanels {
     static func settingsPanel(colors: CatKeyboardColors, dark: Bool,
                               copy: LocalizedCopy,
                               onTapTile: @escaping (String) -> Void,
+                              onSwitch: @escaping (String, Bool) -> Void,
                               onHeightChange: @escaping (Double) -> Void,
                               onHapticChange: @escaping (Double) -> Void) -> UIView {
         let store = CatSkinStore.shared
-        let height = store.keyboardHeight > 0 ? store.keyboardHeight : 302
-        let tiles: [(String, String, String)] = [
-            ("clipboard", "剪贴板历史",
-             store.clipboardHistory.isEmpty ? "空" : "\(store.clipboardHistory.count) 条"),
-            ("sound", copy.setSound,
-             store.isSoundEnabled ? copy.stateOn : copy.stateMuted),
-            ("haptic", copy.setHaptic,
-             store.isHapticEnabled ? copy.stateOn : copy.stateOff),
-            ("theme", copy.setTheme,
-             store.isDarkMode ? copy.stateDark : copy.stateLight),
-            ("uiLang", copy.setUiLang, AppStrings.uiLangLabel(store.uiLanguage)),
-            ("privacy", copy.setPrivacy,
-             store.isPrivacyMode ? copy.stateOn : copy.stateOff),
-            ("preedit", copy.setPreedit,
-             store.isNativePreeditEnabled ? copy.stateOn : copy.stateOff),
-            ("systemClick", copy.setSystemClick,
-             store.isSystemClickEnabled ? copy.stateOn : copy.stateOff),
-            ("soundPack", "按键音色包",
-             store.catSoundPack == "bright" ? "清脆" : "标准"),
-            ("openSettings", copy.setOpenSettings, copy.step2Title)
-        ]
-        var cards: [UIView] = tiles.map { id, title, state -> UIView in
-            card(title: "\(title) · \(state)", colors: colors, dark: dark) {
-                onTapTile(id)
+
+        func switchRow(_ title: String, _ id: String, isOn: Bool) -> UIView {
+            let row = UIControl()
+            row.backgroundColor = dark ? UIColor(hex: "#2A2D36") : UIColor(hex: "#FFFFFF")
+            row.layer.cornerRadius = 12
+            let label = UILabel()
+            label.text = title
+            label.font = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+            label.textColor = dark ? UIColor(hex: "#F2F4F8") : UIColor(hex: "#1C1D21")
+            label.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(label)
+            let sw = UISwitch()
+            sw.isOn = isOn
+            sw.onTintColor = UIColor(hex: "#E5587B")
+            sw.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(sw)
+            NSLayoutConstraint.activate([
+                row.heightAnchor.constraint(equalToConstant: 50),
+                label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+                label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                sw.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                sw.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+            ])
+            sw.addAction(UIAction { [weak sw] _ in
+                onSwitch(id, sw?.isOn ?? false)
+            }, for: .valueChanged)
+            // Tapping the row itself also flips the switch.
+            row.tapAction = { [weak sw] in
+                sw?.setOn(!(sw?.isOn ?? false), animated: true)
+                onSwitch(id, !(sw?.isOn ?? false))
             }
+            return row
         }
-        cards.append(sliderRow(title: "键盘高度", value: height,
+
+        func valueRow(_ title: String, _ value: String, _ id: String) -> UIView {
+            let row = UIControl()
+            row.backgroundColor = dark ? UIColor(hex: "#2A2D36") : UIColor(hex: "#FFFFFF")
+            row.layer.cornerRadius = 12
+            let label = UILabel()
+            label.text = title
+            label.font = UIFont.systemFont(ofSize: 14.5, weight: .medium)
+            label.textColor = dark ? UIColor(hex: "#F2F4F8") : UIColor(hex: "#1C1D21")
+            let valueLabel = UILabel()
+            valueLabel.text = value
+            valueLabel.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+            valueLabel.textColor = UIColor(hex: "#E5587B")
+            let chevron = UILabel()
+            chevron.text = "›"
+            chevron.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+            chevron.textColor = dark ? UIColor(hex: "#6E7480") : UIColor(hex: "#B7BDC8")
+            for sub in [label, valueLabel, chevron] {
+                sub.translatesAutoresizingMaskIntoConstraints = false
+                row.addSubview(sub)
+            }
+            NSLayoutConstraint.activate([
+                row.heightAnchor.constraint(equalToConstant: 50),
+                label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+                label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                chevron.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -14),
+                chevron.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                valueLabel.trailingAnchor.constraint(equalTo: chevron.leadingAnchor, constant: -8),
+                valueLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+            ])
+            row.tapAction = { onTapTile(id) }
+            return row
+        }
+
+        let layoutMode = store.layoutMode
+        var cards: [UIView] = []
+        cards.append(switchRow(copy.setSound, "sound", isOn: store.isSoundEnabled))
+        cards.append(switchRow(copy.setHaptic, "haptic", isOn: store.isHapticEnabled))
+        cards.append(switchRow(copy.setTheme, "theme", isOn: store.isDarkMode))
+        cards.append(switchRow(copy.setPrivacy, "privacy", isOn: store.isPrivacyMode))
+        cards.append(switchRow(copy.setPreedit, "preedit", isOn: store.isNativePreeditEnabled))
+        cards.append(switchRow(copy.setSystemClick, "systemClick", isOn: store.isSystemClickEnabled))
+        cards.append(valueRow("界面语言", AppStrings.uiLangLabel(store.uiLanguage), "uiLang"))
+        cards.append(valueRow("键盘布局", layoutMode.titleZh, "layout"))
+        cards.append(valueRow("按键音色包",
+                              store.catSoundPack == "bright" ? "清脆" : "标准",
+                              "soundPack"))
+        cards.append(valueRow("剪贴板历史",
+                              store.clipboardHistory.isEmpty
+                                  ? "空"
+                                  : "\(store.clipboardHistory.count) 条",
+                              "clipboard"))
+        cards.append(valueRow(copy.setOpenSettings, "›", "openSettings"))
+        cards.append(sliderRow(title: "键盘高度", value: store.keyboardHeight > 0
+                                   ? store.keyboardHeight : 302,
                                lower: 260, upper: 360, dark: dark,
                                format: { "\(Int($0))pt" }) { onHeightChange($0) })
         cards.append(sliderRow(title: "震动强度", value: store.hapticIntensity,
                                lower: 0.1, upper: 1.0, dark: dark,
                                format: { "\(Int($0 * 100))%" }) { onHapticChange($0) })
+
         let scroll = cardContainer()
         stack(in: scroll, cards: cards)
         return scroll

@@ -35,6 +35,7 @@ final class CatSoundEngine {
             let status = AudioServicesCreateSystemSoundID(url as CFURL, &id)
             if status == kAudioServicesNoError { soundIDs[type] = id }
         }
+        setupAVPlayback(bundle: bundle)
         reloadRowSounds(bundle: bundle)
         if let url = bundle.url(forResource: "cat_purr", withExtension: "wav") {
             var id: SystemSoundID = 0
@@ -44,6 +45,59 @@ final class CatSoundEngine {
         }
         lightHaptic.prepare()
         mediumHaptic.prepare()
+    }
+
+    // AVAudioPlayer path: `.playback` ignores the silent switch and
+    // works where AudioServices silently stopped playing inside
+    // extensions (observed on iOS 26). Category setup is best-effort:
+    // without Full Access it may throw, then we fall back to
+    // AudioServices.
+    private var avPlayers: [String: AVAudioPlayer] = [:]
+    private var avPlaybackReady = false
+
+    private func setupAVPlayback(bundle: Bundle) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, options: [.mixWithOthers])
+            avPlaybackReady = true
+        } catch {
+            avPlaybackReady = false
+            return
+        }
+        for name in ["key_tap", "key_delete", "key_action", "cat_purr"] {
+            loadAVPlayer(name, bundle: bundle)
+        }
+        reloadRowPlayers(bundle: bundle)
+    }
+
+    private func loadAVPlayer(_ name: String, bundle: Bundle) {
+        guard let url = bundle.url(forResource: name, withExtension: "wav"),
+              let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        player.prepareToPlay()
+        player.volume = 0.8
+        avPlayers[name] = player
+    }
+
+    private func reloadRowPlayers(bundle: Bundle) {
+        let prefix = CatSkinStore.shared.catSoundPack == "bright"
+            ? "key_tap_b_r" : "key_tap_r"
+        for row in 1...3 {
+            loadAVPlayer(prefix + String(row), bundle: bundle)
+        }
+    }
+
+    private func playAV(_ name: String) {
+        guard let player = avPlayers[name] else { return }
+        player.currentTime = 0
+        player.play()
+    }
+
+    private func avName(for type: KeyFeedbackType) -> String {
+        switch type {
+        case .delete: return "key_delete"
+        case .space, .action: return "key_action"
+        default: return "key_tap"
+        }
     }
 
     /// (Re)load the row-variant tap sounds for the active pack
@@ -60,12 +114,18 @@ final class CatSoundEngine {
                 rowSoundIDs[row] = id
             }
         }
+        reloadRowPlayers(bundle: bundle)
     }
 
     /// Cat purr on combo thresholds (independent of the tap-sound
     /// pack; still gated by the master sound switch).
     func playPurr() {
-        guard soundEnabled, purrSound != 0 else { return }
+        guard soundEnabled else { return }
+        if avPlaybackReady {
+            playAV("cat_purr")
+            return
+        }
+        guard purrSound != 0 else { return }
         AudioServicesPlaySystemSound(purrSound)
     }
 
@@ -87,6 +147,10 @@ final class CatSoundEngine {
             UIDevice.current.playInputClick()
             return
         }
+        if avPlaybackReady {
+            playAV(avName(for: type))
+            return
+        }
         guard let id = soundIDs[type] ?? soundIDs[.letter] else { return }
         AudioServicesPlaySystemSound(id)
     }
@@ -100,6 +164,12 @@ final class CatSoundEngine {
             return
         }
         if muteOnBluetooth && bluetoothConnected { return }
+        if avPlaybackReady {
+            let prefix = CatSkinStore.shared.catSoundPack == "bright"
+                ? "key_tap_b_r" : "key_tap_r"
+            playAV(prefix + String(max(1, min(3, row))))
+            return
+        }
         let id = rowSoundIDs[row] ?? soundIDs[.letter]
         guard let id, id != 0 else { return }
         AudioServicesPlaySystemSound(id)

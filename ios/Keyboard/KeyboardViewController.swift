@@ -424,6 +424,7 @@ final class KeyboardViewController: UIInputViewController {
             colors: colors, dark: CatSkinStore.shared.isDarkMode,
             copy: AppStrings.current(),
             onTapTile: { [weak self] id in self?.handleSettingTile(id) },
+            onSwitch: { [weak self] id, on in self?.handleSettingSwitch(id, on) },
             onHeightChange: { [weak self] value in self?.applyKeyboardHeight(value) },
             onHapticChange: { [weak self] value in
                 CatSkinStore.shared.hapticIntensity = value
@@ -601,6 +602,27 @@ final class KeyboardViewController: UIInputViewController {
             })
     }
 
+    /// Switch rows write values directly; the panel stays alive so
+    /// the UISwitch state and the store never fight.
+    private func handleSettingSwitch(_ id: String, _ on: Bool) {
+        let store = CatSkinStore.shared
+        switch id {
+        case "sound":
+            store.isSoundEnabled = on
+            topBar.syncSoundIcon()
+        case "haptic": store.isHapticEnabled = on
+        case "theme":
+            store.isDarkMode = on
+            applyTheme()
+        case "privacy":
+            store.isPrivacyMode = on
+            catOverlay.setPasswordMode(on)
+        case "preedit": store.isNativePreeditEnabled = on
+        case "systemClick": store.isSystemClickEnabled = on
+        default: break
+        }
+    }
+
     private func handleSettingTile(_ id: String) {
         let store = CatSkinStore.shared
         if id == "clipboard" {
@@ -609,18 +631,16 @@ final class KeyboardViewController: UIInputViewController {
             return
         }
         switch id {
-        case "sound": store.isSoundEnabled.toggle()
-            topBar.syncSoundIcon()
-        case "haptic": store.isHapticEnabled.toggle()
-        case "theme":
-            store.isDarkMode.toggle()
-            applyTheme()
         case "uiLang": store.uiLanguage = store.uiLanguage.next
-        case "privacy":
-            store.isPrivacyMode.toggle()
-            catOverlay.setPasswordMode(store.isPrivacyMode)
-        case "preedit": store.isNativePreeditEnabled.toggle()
-        case "systemClick": store.isSystemClickEnabled.toggle()
+        case "layout":
+            let all = KeyboardLayoutMode.allCases
+            let idx = all.firstIndex(of: store.layoutMode) ?? 0
+            let next = all[(idx + 1) % all.count]
+            store.layoutMode = next
+            commitComposingIfNeeded()
+            rebuildPanels()
+            showPanel(next == .pinyin9 ? .nine : .letters)
+            return
         case "soundPack":
             store.catSoundPack = store.catSoundPack == "bright" ? "standard" : "bright"
             soundEngine.reloadRowSounds()
