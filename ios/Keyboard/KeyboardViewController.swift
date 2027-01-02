@@ -17,7 +17,12 @@ final class CatInputView: UIView, UIInputViewAudioFeedback {
 final class KeyboardViewController: UIInputViewController {
 
     private enum PanelKind {
-        case letters, nine, symbols, emoji, settings, layouts, cats
+        case letters, nine, numbers, symbols, emoji, settings, layouts, cats, clipboard
+    }
+
+    /// What the top-bar candidate strip currently shows.
+    private enum BarMode {
+        case none, pinyin, punctuation, expression
     }
 
     private let soundEngine = CatSoundEngine()
@@ -40,6 +45,9 @@ final class KeyboardViewController: UIInputViewController {
     private var catsPanel: UIView?
     private var activePanel: PanelKind = .letters
     private var lettersUppercase = false
+    /// Where the symbol page was opened from (numbers panel's 「符」
+    /// returns to numbers; nine-grid's returns to nine).
+    private var symbolsSource: PanelKind = .letters
 
     // Weak key refs for label refreshes
     private weak var lettersActionKey: QKKeyButton?
@@ -51,6 +59,12 @@ final class KeyboardViewController: UIInputViewController {
     private var pinnedT9Syllable: String? = nil
     private var currentCandidates: [Candidate] = []
     private var defaultActionLabel = "Send"
+    private var barMode: BarMode = .none
+    private var punctSymbols: [String] = []
+    /// Number-pad expression, shown in the candidate bar.
+    private var exprBuffer = ""
+    /// Cumulative pan translation for cursor stepping.
+    private var cursorPanAccumulator: CGFloat = 0
 
     private var isPrivacyField: Bool { CatSkinStore.shared.isPrivacyMode }
 
@@ -86,7 +100,9 @@ final class KeyboardViewController: UIInputViewController {
         // Height: quanpin pattern — fixed constraint at the user
         // height (260-360, default 302), priority 999, plus a hard
         // required cap so no panel can stretch the keyboard.
-        let clamped: CGFloat = min(max(302, 260), 360)
+        let saved = CatSkinStore.shared.keyboardHeight
+        let clamped: CGFloat = saved > 0
+            ? CGFloat(saved) : 302
         heightConstraint = view.heightAnchor.constraint(equalToConstant: clamped)
         heightConstraint.priority = UILayoutPriority(999)
         heightConstraint.isActive = true
@@ -135,6 +151,15 @@ final class KeyboardViewController: UIInputViewController {
                 type: key.feedback)
         }
 
+        // Slide anywhere (except the delete keys) moves the cursor:
+        // quanpin parity. cancelsTouchesInView = false keeps key
+        // taps working while the pan tracks.
+        let pan = UIPanGestureRecognizer(
+            target: self, action: #selector(cursorPanned(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+
         catOverlay.setSkin(store.skin)
         catOverlay.setDarkMode(store.isDarkMode)
         catOverlay.setPasswordMode(store.isPrivacyMode)
@@ -151,6 +176,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         resetComposing()
+        captureClipboardSnapshot()
         catOverlay.setSkin(CatSkinStore.shared.skin)
         catOverlay.setDarkMode(CatSkinStore.shared.isDarkMode)
         catOverlay.setPasswordMode(CatSkinStore.shared.isPrivacyMode)
@@ -207,6 +233,9 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - Panel switching
 
     private func showPanel(_ kind: PanelKind) {
+        if kind == .symbols {
+            symbolsSource = activePanel
+        }
         activePanel = kind
         contentArea.subviews.forEach { $0.removeFromSuperview() }
         let panel: UIView
@@ -217,6 +246,8 @@ final class KeyboardViewController: UIInputViewController {
         case .nine:
             panel = buildNinePanel()
             ninePanel = panel
+        case .numbers:
+            panel = buildNumbersPanel()
         case .symbols:
             if symbolsPanel == nil { symbolsPanel = buildSymbolsPanel() }
             panel = symbolsPanel!
@@ -224,14 +255,16 @@ final class KeyboardViewController: UIInputViewController {
             if emojiPanel == nil { emojiPanel = buildEmojiPanel() }
             panel = emojiPanel!
         case .settings:
-            if settingsPanel == nil { settingsPanel = buildSettingsPanel() }
-            panel = settingsPanel!
+            panel = buildSettingsPanel()
+            settingsPanel = panel
         case .layouts:
             if layoutsPanel == nil { layoutsPanel = buildLayoutsPanel() }
             panel = layoutsPanel!
         case .cats:
             if catsPanel == nil { catsPanel = buildCatsPanel() }
             panel = catsPanel!
+        case .clipboard:
+            panel = buildClipboardPanel()
         }
         panel.translatesAutoresizingMaskIntoConstraints = false
         contentArea.addSubview(panel)
@@ -271,12 +304,14 @@ final class KeyboardViewController: UIInputViewController {
                 self.rebuildLettersPanelOnly()
             },
             onDelete: { [weak self] in self?.handleBackspace() },
-            onSymbols: { [weak self] in self?.showPanel(.symbols) },
+            onNumbers: { [weak self] in self?.enterNumbersPanel() },
             onComma: { [weak self] in self?.handleComma() },
+            onHoldComma: { [weak self] in self?.showPunctuationBar() },
             onPeriod: { [weak self] in self?.handlePeriod() },
             onSpace: { [weak self] in self?.handleSpace() },
             onLangToggle: { [weak self] in self?.handleLangToggle() },
-            onAction: { [weak self] in self?.handleAction() }
+            onAction: { [weak self] in self?.handleAction() },
+            onDirectInsert: { [weak self] text in self?.handleDirectInsert(text) }
         )
     }
 
@@ -303,6 +338,7 @@ final class KeyboardViewController: UIInputViewController {
             onDelete: { [weak self] in self?.handleBackspace() },
             onSymbols: { [weak self] in self?.showPanel(.symbols) },
             onComma: { [weak self] in self?.handleComma() },
+            onHoldComma: { [weak self] in self?.showPunctuationBar() },
             onPeriod: { [weak self] in self?.handlePeriod() },
             onSpace: { [weak self] in self?.handleSpace() },
             onLangToggle: { [weak self] in self?.handleLangToggle() },
@@ -320,7 +356,11 @@ final class KeyboardViewController: UIInputViewController {
             },
             onBack: { [weak self] in
                 guard let self else { return }
-                self.showPanel(CatSkinStore.shared.layoutMode == .pinyin9 ? .nine : .letters)
+                switch self.symbolsSource {
+                case .numbers: self.showPanel(.numbers)
+                case .nine: self.showPanel(.nine)
+                default: self.showPanel(.letters)
+                }
             })
     }
 
@@ -361,7 +401,155 @@ final class KeyboardViewController: UIInputViewController {
         QKSidePanels.settingsPanel(
             colors: colors, dark: CatSkinStore.shared.isDarkMode,
             copy: AppStrings.current(),
-            onTapTile: { [weak self] id in self?.handleSettingTile(id) })
+            onTapTile: { [weak self] id in self?.handleSettingTile(id) },
+            onHeightChange: { [weak self] value in self?.applyKeyboardHeight(value) },
+            onHapticChange: { [weak self] value in
+                CatSkinStore.shared.hapticIntensity = value
+                _ = self
+            })
+    }
+
+    /// quanpin parity: live keyboard-height application from the
+    /// settings slider (260-360 band enforced by the store).
+    private func applyKeyboardHeight(_ value: Double) {
+        CatSkinStore.shared.keyboardHeight = value
+        let clamped: CGFloat = value > 0 ? CGFloat(value) : 302
+        heightConstraint?.constant = clamped
+        maxHeightConstraint?.constant = clamped
+        if abs(preferredContentSize.height - clamped) > 0.5 {
+            preferredContentSize = CGSize(width: view.bounds.width,
+                                          height: clamped)
+        }
+    }
+
+    /// Snapshot the pasteboard head into the history (quanpin parity:
+    /// 剪贴板历史，点条目上屏). Without Full Access the read silently
+    /// returns nil, so the history simply stays empty.
+    private func captureClipboardSnapshot() {
+        guard let text = UIPasteboard.general.string,
+              !text.isEmpty else { return }
+        var history = CatSkinStore.shared.clipboardHistory
+        if history.first != text {
+            history.removeAll { $0 == text }
+            history.insert(text, at: 0)
+            CatSkinStore.shared.clipboardHistory = history
+        }
+    }
+
+    private func buildNumbersPanel() -> UIView {
+        QKPanels.numbersPanel(
+            colors: colors,
+            onExprKey: { [weak self] ch in self?.handleExprKey(ch) },
+            onEquals: { [weak self] in self?.handleExprEquals() },
+            onDelete: { [weak self] in self?.handleBackspace() },
+            onSymbols: { [weak self] in self?.showPanel(.symbols) },
+            onBack: { [weak self] in self?.leaveNumbersPanel() },
+            onAction: { [weak self] in self?.handleExprCommitAndLeave() })
+    }
+
+    private func buildClipboardPanel() -> UIView {
+        let entries = CatSkinStore.shared.clipboardHistory
+        return QKPanels.clipboardPanel(
+            colors: colors, dark: CatSkinStore.shared.isDarkMode,
+            entries: entries,
+            onTapEntry: { [weak self] idx in
+                guard let self else { return }
+                guard idx < entries.count else { return }
+                self.insertTextRespectingMarked(entries[idx])
+                self.showPanel(self.activeTypingPanel())
+            },
+            onClear: { [weak self] in
+                CatSkinStore.shared.clipboardHistory = []
+                self?.showPanel(.clipboard)
+            },
+            onBack: { [weak self] in
+                guard let self else { return }
+                self.showPanel(self.activeTypingPanel())
+            })
+    }
+
+    // MARK: - Numbers panel (math)
+
+    private func enterNumbersPanel() {
+        commitComposingIfNeeded()
+        exprBuffer = ""
+        showPanel(.numbers)
+        topBar.showToolbar()
+    }
+
+    private func leaveNumbersPanel() {
+        commitExprIfNeeded()
+        showPanel(activeTypingPanel())
+    }
+
+    private func handleExprCommitAndLeave() {
+        commitExprIfNeeded()
+        showPanel(activeTypingPanel())
+    }
+
+    private func handleExprKey(_ ch: String) {
+        exprBuffer += ch
+        refreshExprCandidates()
+    }
+
+    private func handleExprEquals() {
+        guard !exprBuffer.isEmpty else { return }
+        let result = ExprEvaluator.evaluate(exprBuffer).map { ExprEvaluator.format($0) }
+        let text = result.map { "\(exprBuffer)=\($0)" } ?? exprBuffer
+        insertTextRespectingMarked(text)
+        clearMarkedText()
+        exprBuffer = ""
+        showPanel(activeTypingPanel())
+    }
+
+    /// Commit the current expression (or its result) into the host
+    /// field; used when leaving the numbers panel via 返回 / 发送.
+    private func commitExprIfNeeded() {
+        guard !exprBuffer.isEmpty else {
+            clearMarkedText()
+            return
+        }
+        let result = ExprEvaluator.evaluate(exprBuffer).map { ExprEvaluator.format($0) }
+        let text = result.map { "\(exprBuffer)=\($0)" } ?? exprBuffer
+        commitText(text)
+        exprBuffer = ""
+    }
+
+    private func refreshExprCandidates() {
+        guard !exprBuffer.isEmpty else {
+            topBar.showToolbar()
+            return
+        }
+        barMode = .expression
+        var items: [QKCandidateView.Item] = []
+        if let value = ExprEvaluator.evaluate(exprBuffer), value.isFinite {
+            let result = ExprEvaluator.format(value)
+            items = [.init(text: "\(exprBuffer)=\(result)", isEmoji: false),
+                     .init(text: result, isEmoji: false)]
+        } else {
+            items = [.init(text: exprBuffer, isEmoji: false)]
+        }
+        topBar.showCandidates(exprBuffer, items)
+        syncMarkedText(exprBuffer)
+    }
+
+    // MARK: - Punctuation bar (long-press comma, quanpin parity)
+
+    private func showPunctuationBar() {
+        punctSymbols = ["，", "。", "？", "！", "…", "、", "：", "；",
+                        "～", "《", "》", "“", "”", "@", "#", "%"]
+        barMode = .punctuation
+        let items = punctSymbols.map {
+            QKCandidateView.Item(text: $0, isEmoji: false)
+        }
+        topBar.showCandidates("标点", items)
+    }
+
+    /// Swipe-up / direct insert path: commit any composition, then
+    /// insert the character as-is (uppercase preserved).
+    private func handleDirectInsert(_ text: String) {
+        commitComposingIfNeeded()
+        insertTextRespectingMarked(text)
     }
 
     private func buildLayoutsPanel() -> UIView {
@@ -393,6 +581,11 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handleSettingTile(_ id: String) {
         let store = CatSkinStore.shared
+        if id == "clipboard" {
+            commitComposingIfNeeded()
+            showPanel(.clipboard)
+            return
+        }
         switch id {
         case "sound": store.isSoundEnabled.toggle()
             topBar.syncSoundIcon()
@@ -481,6 +674,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func handleBackspace() {
+        if activePanel == .numbers && !exprBuffer.isEmpty {
+            exprBuffer.removeLast()
+            refreshExprCandidates()
+            return
+        }
         if !composingBuffer.isEmpty {
             composingBuffer.removeLast()
             pinnedT9Syllable = nil
@@ -653,6 +851,7 @@ final class KeyboardViewController: UIInputViewController {
             clearComposingInternal()
             return
         }
+        barMode = .pinyin
         if mode == .pinyin9 {
             let res = pinyinEngine.queryT9(raw, pinnedSyllable: pinnedT9Syllable)
             currentCandidates = res.candidates
@@ -710,6 +909,7 @@ final class KeyboardViewController: UIInputViewController {
         composingBuffer = ""
         pinnedT9Syllable = nil
         currentCandidates = []
+        barMode = .none
         topBar.showToolbar()
         refreshActionLabel()
     }
@@ -748,11 +948,76 @@ extension KeyboardViewController: QKTopBarDelegate {
     }
 
     func topBar(_ bar: QKTopBar, didSelectCandidateAt index: Int) {
-        guard index < currentCandidates.count else { return }
-        commitCandidate(currentCandidates[index])
+        switch barMode {
+        case .pinyin:
+            guard index < currentCandidates.count else { return }
+            commitCandidate(currentCandidates[index])
+        case .punctuation:
+            guard index < punctSymbols.count else { return }
+            insertTextRespectingMarked(punctSymbols[index])
+            barMode = .none
+            topBar.showToolbar()
+        case .expression:
+            guard !exprBuffer.isEmpty else { return }
+            if index == 1, let value = ExprEvaluator.evaluate(exprBuffer) {
+                insertTextRespectingMarked(ExprEvaluator.format(value))
+            } else if let value = ExprEvaluator.evaluate(exprBuffer) {
+                insertTextRespectingMarked("\(exprBuffer)=\(ExprEvaluator.format(value))")
+            } else {
+                insertTextRespectingMarked(exprBuffer)
+            }
+            exprBuffer = ""
+            barMode = .none
+            topBar.showToolbar()
+        case .none:
+            break
+        }
     }
 
     func topBarDidRequestHide(_ bar: QKTopBar) {
+        if activePanel == .numbers {
+            exprBuffer = ""
+        }
         clearComposingInternal()
+    }
+}
+
+// MARK: - Cursor-pan gesture (quanpin parity: slide anywhere except
+// the delete keys to move the caret; no hint bar)
+
+extension KeyboardViewController: UIGestureRecognizerDelegate {
+    @objc private func cursorPanned(_ gesture: UIPanGestureRecognizer) {
+        guard composingBuffer.isEmpty && exprBuffer.isEmpty else { return }
+        let translation = gesture.translation(in: view)
+        gesture.setTranslation(.zero, in: view)
+        cursorPanAccumulator += translation.x
+        let step: CGFloat = 14
+        while cursorPanAccumulator >= step {
+            textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
+            cursorPanAccumulator -= step
+        }
+        while cursorPanAccumulator <= -step {
+            textDocumentProxy.adjustTextPosition(byCharacterOffset: -1)
+            cursorPanAccumulator += step
+        }
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        // Cursor panning only starts on the key caps: swipes that
+        // begin on the delete keys belong to the slide gestures
+        // there, and swipes on the top bar / side panels belong to
+        // their own scroll views.
+        var target = touch.view
+        while let current = target {
+            if let key = current as? QKKeyButton {
+                return !key.blocksCursorPan
+            }
+            if current is QKTopBar {
+                return false
+            }
+            target = current.superview
+        }
+        return false
     }
 }

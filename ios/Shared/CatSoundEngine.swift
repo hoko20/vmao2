@@ -58,11 +58,12 @@ final class CatSoundEngine {
 
     func playHaptic(_ type: KeyFeedbackType = .letter) {
         guard hapticEnabled else { return }
+        let intensity = CGFloat(CatSkinStore.shared.hapticIntensity)
         switch type {
         case .letter, .other:
-            lightHaptic.impactOccurred()
+            lightHaptic.impactOccurred(intensity: intensity)
         case .delete, .space, .action:
-            mediumHaptic.impactOccurred()
+            mediumHaptic.impactOccurred(intensity: min(1.0, intensity * 1.15))
         }
     }
 

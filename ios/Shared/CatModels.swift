@@ -390,6 +390,9 @@ final class CatSkinStore {
     private let keyPrivacyMode = "privacy_shy_mode"
     private let keyNativePreedit = "native_preedit_enabled"
     private let keySystemClick = "system_click_sound"
+    private let keyKeyboardHeight = "keyboard_height"
+    private let keyHapticIntensity = "haptic_intensity"
+    private let keyClipboard = "clipboard_history"
 
     private init() {}
 
@@ -410,6 +413,17 @@ final class CatSkinStore {
     }
 
     private func writeBool(_ key: String, value: Bool) {
+        localDefaults.set(value, forKey: key)
+        groupDefaults?.set(value, forKey: key)
+    }
+
+    private func readDouble(_ key: String, default def: Double) -> Double {
+        if let v = groupDefaults?.object(forKey: key) as? NSNumber { return v.doubleValue }
+        if localDefaults.object(forKey: key) != nil { return localDefaults.double(forKey: key) }
+        return def
+    }
+
+    private func writeDouble(_ key: String, value: Double) {
         localDefaults.set(value, forKey: key)
         groupDefaults?.set(value, forKey: key)
     }
@@ -485,6 +499,44 @@ final class CatSkinStore {
     var isSystemClickEnabled: Bool {
         get { readBool(keySystemClick, default: false) }
         set { writeBool(keySystemClick, value: newValue) }
+    }
+
+    // quanpin-parity settings ---------------------------------------------
+
+    /// Root view height in points. 0 = the 302 default; user values are
+    /// clamped to 260...360 (the proven iOS 26 dock-safe band).
+    var keyboardHeight: Double {
+        get {
+            let raw = readDouble(keyKeyboardHeight, default: 0)
+            return raw > 0 ? min(max(raw, 260), 360) : 0
+        }
+        set {
+            let clamped = newValue > 0 ? min(max(newValue, 260), 360) : 0
+            writeDouble(keyKeyboardHeight, value: clamped)
+        }
+    }
+
+    /// Impact feedback strength, 0.1...1.0 (default 0.75).
+    var hapticIntensity: Double {
+        get {
+            let raw = readDouble(keyHapticIntensity, default: 0.75)
+            return min(max(raw, 0.1), 1.0)
+        }
+        set {
+            writeDouble(keyHapticIntensity, value: min(max(newValue, 0.1), 1.0))
+        }
+    }
+
+    /// Recent pasteboard snapshots (newest first, max 12, no duplicates
+    /// of the current head). Reading the pasteboard itself requires
+    /// Full Access; the history lives in the shared defaults.
+    var clipboardHistory: [String] {
+        get { (groupDefaults?.stringArray(forKey: keyClipboard) ?? localDefaults.stringArray(forKey: keyClipboard)) ?? [] }
+        set {
+            let trimmed = Array(newValue.prefix(12))
+            localDefaults.set(trimmed, forKey: keyClipboard)
+            groupDefaults?.set(trimmed, forKey: keyClipboard)
+        }
     }
 
     var effectiveCopyLanguage: UiLanguage { uiLanguage.effective }

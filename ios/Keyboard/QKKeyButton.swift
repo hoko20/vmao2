@@ -2,9 +2,17 @@ import UIKit
 
 /// Lightweight key control in the quanpin-keyboard style:
 /// fires on touch-down (rollover typing never loses keys),
-/// long-press repeats for delete, single static press hook
-/// shared by the cat overlay / sound engine. Styling comes
-/// from CatKeyboardThemes (maobao palette).
+/// long-press repeats for delete, swipe-up alternates, hold
+/// actions (comma → punctuation bar), and a single static
+/// press hook shared by the cat overlay / sound engine.
+/// Styling comes from CatKeyboardThemes (maobao palette).
+///
+/// Touch modes:
+/// - default: fire on touch-down;
+/// - alternate != nil: swipe-up key — main char on touch-up,
+///   alternate fires as soon as the finger moves up 24pt;
+/// - holdAction != nil: main char on touch-up, hold fires the
+///   action after 0.35s and suppresses the main char.
 final class QKKeyButton: UIControl {
 
     /// Decoration hook: notified on every press (cat pat /
@@ -17,12 +25,24 @@ final class QKKeyButton: UIControl {
     let subLabel = UILabel()
 
     var onTap: (() -> Void)?
+    /// Swipe-up payload (mode B): insert this character instead
+    /// of the main one when the finger slides up.
+    var alternate: String? = nil
+    var onAlternate: (() -> Void)?
+    /// Hold payload (mode C): comma opens the punctuation bar.
+    var holdAction: (() -> Void)?
     var feedback: KeyFeedbackType = .letter
     var isDeleteRepeat = false
     var showsPressBackground = true
+    /// Cursor-pan exclusion: delete keys swallow the pan so the
+    /// slide gestures never fight cursor movement.
+    var blocksCursorPan = false
 
     private var repeatTimer: Timer?
     private var repeatDelayWork: DispatchWorkItem?
+    private var holdWork: DispatchWorkItem?
+    private var touchStartY: CGFloat = 0
+    private var gestureConsumed = false
     private var restingBg: UIColor = .white
 
     override init(frame: CGRect) {
@@ -116,23 +136,61 @@ final class QKKeyButton: UIControl {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        guard let touch = touches.first else { return }
+        touchStartY = touch.location(in: self).y
+        gestureConsumed = false
         setPressedStyle(on: true)
-        fire()
-        if isDeleteRepeat {
-            scheduleRepeat()
+        if alternate == nil && holdAction == nil {
+            // Mode A: fire immediately (rollover typing).
+            fire()
+            if isDeleteRepeat {
+                scheduleRepeat()
+            }
+        } else if holdAction != nil {
+            // Mode C: hold arms the action; main char on touch-up.
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.gestureConsumed else { return }
+                self.gestureConsumed = true
+                self.setPressedStyle(on: false)
+                self.holdAction?()
+            }
+            holdWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+        }
+        // Mode B (alternate != nil): nothing yet; the main char
+        // waits for touch-up so the swipe can win the race.
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        guard let touch = touches.first, alternate != nil,
+              !gestureConsumed else { return }
+        let dy = touchStartY - touch.location(in: self).y
+        if dy > 24 {
+            gestureConsumed = true
+            setPressedStyle(on: false)
+            onAlternate?()
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
         setPressedStyle(on: false)
+        holdWork?.cancel()
         stopRepeat()
+        if !gestureConsumed && (alternate != nil || holdAction != nil) {
+            // Modes B / C: main char on a clean touch-up.
+            fire()
+        }
+        gestureConsumed = false
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
         setPressedStyle(on: false)
+        holdWork?.cancel()
         stopRepeat()
+        gestureConsumed = false
     }
 
     private func fire() {

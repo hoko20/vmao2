@@ -86,11 +86,58 @@ enum QKSidePanels {
 
     // MARK: settings tiles
 
+    /// One slider card (quanpin gear-slider style): label + value
+    /// text + UISlider; onChange writes straight to the store.
+    static func sliderRow(title: String, value: Double,
+                          lower: Double, upper: Double,
+                          dark: Bool,
+                          format: @escaping (Double) -> String,
+                          onChange: @escaping (Double) -> Void) -> UIView {
+        let card = UIView()
+        card.backgroundColor = dark ? UIColor(hex: "#2A2D36") : UIColor(hex: "#FFFFFF")
+        card.layer.cornerRadius = 12
+        let label = UILabel()
+        label.text = "\(title) · \(format(value))"
+        label.font = UIFont.systemFont(ofSize: 14, weight: .medium)
+        label.textColor = dark ? UIColor(hex: "#F2F4F8") : UIColor(hex: "#1C1D21")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(label)
+        let slider = UISlider()
+        slider.minimumValue = Float(lower)
+        slider.maximumValue = Float(upper)
+        slider.value = Float(value)
+        slider.tintColor = UIColor(hex: "#E5587B")
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(slider)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            slider.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            slider.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            slider.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 4),
+            slider.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8)
+        ])
+        slider.isContinuous = true
+        slider.addAction(UIAction { [weak label, weak slider] _ in
+            guard let slider else { return }
+            let v = Double(slider.value)
+            label?.text = "\(title) · \(format(v))"
+            onChange(v)
+        }, for: .valueChanged)
+        card.heightAnchor.constraint(equalToConstant: 62).isActive = true
+        return card
+    }
+
     static func settingsPanel(colors: CatKeyboardColors, dark: Bool,
                               copy: LocalizedCopy,
-                              onTapTile: @escaping (String) -> Void) -> UIView {
+                              onTapTile: @escaping (String) -> Void,
+                              onHeightChange: @escaping (Double) -> Void,
+                              onHapticChange: @escaping (Double) -> Void) -> UIView {
         let store = CatSkinStore.shared
+        let height = store.keyboardHeight > 0 ? store.keyboardHeight : 302
         let tiles: [(String, String, String)] = [
+            ("clipboard", "剪贴板历史",
+             store.clipboardHistory.isEmpty ? "空" : "\(store.clipboardHistory.count) 条"),
             ("sound", copy.setSound,
              store.isSoundEnabled ? copy.stateOn : copy.stateMuted),
             ("haptic", copy.setHaptic,
@@ -106,11 +153,17 @@ enum QKSidePanels {
              store.isSystemClickEnabled ? copy.stateOn : copy.stateOff),
             ("openSettings", copy.setOpenSettings, copy.step2Title)
         ]
-        let cards = tiles.map { id, title, state -> UIControl in
+        var cards: [UIView] = tiles.map { id, title, state -> UIView in
             card(title: "\(title) · \(state)", colors: colors, dark: dark) {
                 onTapTile(id)
             }
         }
+        cards.append(sliderRow(title: "键盘高度", value: height,
+                               lower: 260, upper: 360, dark: dark,
+                               format: { "\(Int($0))pt" }) { onHeightChange($0) })
+        cards.append(sliderRow(title: "震动强度", value: store.hapticIntensity,
+                               lower: 0.1, upper: 1.0, dark: dark,
+                               format: { "\(Int($0 * 100))%" }) { onHapticChange($0) })
         let scroll = cardContainer()
         stack(in: scroll, cards: cards)
         return scroll
