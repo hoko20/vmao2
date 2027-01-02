@@ -1,0 +1,190 @@
+import UIKit
+
+/// Settings / layouts / cats side panels, quanpin-card style:
+/// rounded white (or dark) cards in a vertical stack, whole
+/// card tappable.
+enum QKSidePanels {
+
+    static func cardContainer() -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceVertical = true
+        return scroll
+    }
+
+    static func card(title: String, subtitle: String? = nil,
+                     preview: UIView? = nil,
+                     colors: CatKeyboardColors,
+                     dark: Bool,
+                     onTap: @escaping () -> Void) -> UIControl {
+        let card = UIControl()
+        card.backgroundColor = dark ? UIColor(hex: "#2A2D36") : .white
+        card.layer.cornerRadius = 12
+
+        let label = UILabel()
+        label.text = title
+        label.font = UIFont.systemFont(ofSize: 15, weight: .medium)
+        label.textColor = dark ? UIColor(hex: "#F2F4F8") : UIColor(hex: "#1C1D21")
+        label.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(label)
+
+        var trailing: NSLayoutYAxisAnchor = label.bottomAnchor
+        if let subtitle {
+            let sub = UILabel()
+            sub.text = subtitle
+            sub.font = UIFont.systemFont(ofSize: 12.5)
+            sub.textColor = dark ? UIColor(hex: "#9AA0AC") : UIColor(hex: "#6B7280")
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(sub)
+            NSLayoutConstraint.activate([
+                sub.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+                sub.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 3),
+                sub.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
+            ])
+            trailing = sub.topAnchor
+        }
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 12)
+        ])
+
+        if let preview {
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(preview)
+            NSLayoutConstraint.activate([
+                preview.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+                preview.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+                preview.widthAnchor.constraint(equalToConstant: 52),
+                preview.heightAnchor.constraint(equalToConstant: 52)
+            ])
+        }
+
+        card.heightAnchor.constraint(equalToConstant: subtitle == nil ? 44 : 60)
+            .isActive = true
+
+        card.tapAction = onTap
+        return card
+    }
+
+    static func stack(in scroll: UIScrollView, cards: [UIView]) -> UIStackView {
+        let stack = UIStackView(arrangedSubviews: cards)
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.isLayoutMarginsRelativeArrangement = true
+        stack.layoutMargins = UIEdgeInsets(top: 8, left: 8, bottom: 12, right: 8)
+        scroll.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: scroll.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.widthAnchor, constant: -16)
+        ])
+        return stack
+    }
+
+    // MARK: settings tiles
+
+    static func settingsPanel(colors: CatKeyboardColors, dark: Bool,
+                              copy: LocalizedCopy,
+                              onTapTile: @escaping (String) -> Void) -> UIView {
+        let store = CatSkinStore.shared
+        let tiles: [(String, String, String)] = [
+            ("sound", copy.setSound,
+             store.isSoundEnabled ? copy.stateOn : copy.stateMuted),
+            ("haptic", copy.setHaptic,
+             store.isHapticEnabled ? copy.stateOn : copy.stateOff),
+            ("theme", copy.setTheme,
+             store.isDarkMode ? copy.stateDark : copy.stateLight),
+            ("uiLang", copy.setUiLang, AppStrings.uiLangLabel(store.uiLanguage)),
+            ("privacy", copy.setPrivacy,
+             store.isPrivacyMode ? copy.stateOn : copy.stateOff),
+            ("preedit", copy.setPreedit,
+             store.isNativePreeditEnabled ? copy.stateOn : copy.stateOff),
+            ("systemClick", copy.setSystemClick,
+             store.isSystemClickEnabled ? copy.stateOn : copy.stateOff),
+            ("openSettings", copy.setOpenSettings, copy.step2Title)
+        ]
+        let cards = tiles.map { id, title, state -> UIControl in
+            card(title: "\(title) · \(state)", colors: colors, dark: dark) {
+                onTapTile(id)
+            }
+        }
+        let scroll = cardContainer()
+        stack(in: scroll, cards: cards)
+        return scroll
+    }
+
+    // MARK: layouts
+
+    static func layoutsPanel(colors: CatKeyboardColors, dark: Bool,
+                             copy: LocalizedCopy,
+                             current: KeyboardLayoutMode,
+                             onTapLayout: @escaping (KeyboardLayoutMode) -> Void) -> UIView {
+        let cards = KeyboardLayoutMode.allCases.map { mode -> UIControl in
+            let isCurrent = mode == current
+            let badge = isCurrent ? copy.badgeCurrent : copy.badgeSwitch
+            let card = card(title: "\(mode.titleZh) · \(badge)",
+                            colors: colors, dark: dark) {
+                onTapLayout(mode)
+            }
+            if isCurrent {
+                card.layer.borderWidth = 1.5
+                card.layer.borderColor = colors.firstCandidateBg.cgColor
+            }
+            return card
+        }
+        let scroll = cardContainer()
+        stack(in: scroll, cards: cards)
+        return scroll
+    }
+
+    // MARK: cats
+
+    static func catsPanel(colors: CatKeyboardColors, dark: Bool,
+                          copy: LocalizedCopy,
+                          current: CatSkin,
+                          onTapCat: @escaping (CatSkin) -> Void) -> UIView {
+        let cards = CatSkin.allCases.map { skin -> UIControl in
+            let isCurrent = skin == current
+            let badge = isCurrent ? copy.badgeCurrent : copy.badgeSwitch
+            let preview = MiniCatPreviewView(skin: skin, isDarkMode: dark)
+            let card = card(title: "\(skin.displayName) · \(badge)",
+                            preview: preview,
+                            colors: colors, dark: dark) {
+                onTapCat(skin)
+            }
+            if isCurrent {
+                card.layer.borderWidth = 1.5
+                card.layer.borderColor = colors.firstCandidateBg.cgColor
+            }
+            return card
+        }
+        let scroll = cardContainer()
+        stack(in: scroll, cards: cards)
+        return scroll
+    }
+}
+
+/// Tap closure storage for cards / candidate pills: wires the
+/// target-action on assignment (UIControl.addAction clashes with
+/// the iOS 14 API of the same name, hence the tapAction name).
+extension UIControl {
+    private static var tapActionKey: UInt8 = 0
+    var tapAction: (() -> Void)? {
+        get {
+            objc_getAssociatedObject(self, &UIControl.tapActionKey) as? (() -> Void)
+        }
+        set {
+            objc_setAssociatedObject(self, &UIControl.tapActionKey, newValue,
+                                     .OBJC_ASSOCIATION_COPY)
+            removeTarget(self, action: nil, for: .touchUpInside)
+            addTarget(self, action: #selector(fireTapAction), for: .touchUpInside)
+        }
+    }
+
+    @objc func fireTapAction() {
+        tapAction?()
+    }
+}

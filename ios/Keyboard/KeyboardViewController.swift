@@ -1,32 +1,61 @@
 import UIKit
 
 /// Root input view that advertises the standard system keyboard click (UIInputViewAudioFeedback).
-/// `UIDevice.current.playInputClick()` only produces the click while a visible input view returns
-/// `true` for `enableInputClicksWhenVisible`.
 final class CatInputView: UIView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
 }
 
-/// UIInputViewController port of CatInputMethodService.kt.
+/// UIInputViewController port of CatInputMethodService.kt on the
+/// quanpin-keyboard layout architecture:
+/// - fixed height constraint (302pt, clamped 260-360), priority 999
+///   + hard cap — the proven pattern for iOS 26's bottom system dock;
+/// - 54pt top bar (toolbar / candidate modes) + stack-based key area;
+/// - the maobao feature layer (vector cats, double-paw strikes, offline
+///   pinyin engine, WAV sounds, sweat / combo / paw prints) rides a
+///   single key-press hook.
 /// All typing data stays local: no network, no analytics, no keyboard logging.
 final class KeyboardViewController: UIInputViewController {
 
+    private enum PanelKind {
+        case letters, nine, symbols, emoji, settings, layouts, cats
+    }
+
     private let soundEngine = CatSoundEngine()
     private let pinyinEngine = OfflinePinyinEngine()
-    private var container: CatKeyboardContainer!
 
+    // Layout (quanpin pattern)
+    private var heightConstraint: NSLayoutConstraint!
+    private var maxHeightConstraint: NSLayoutConstraint!
+    private var topBar = QKTopBar()
+    private let contentArea = UIView()
+    private var catOverlay: CatOverlayView!
+
+    // Panels
+    private var lettersPanel: UIView?
+    private var ninePanel: UIView?
+    private var symbolsPanel: UIView?
+    private var emojiPanel: UIView?
+    private var settingsPanel: UIView?
+    private var layoutsPanel: UIView?
+    private var catsPanel: UIView?
+    private var activePanel: PanelKind = .letters
+    private var lettersUppercase = false
+
+    // Weak key refs for label refreshes
+    private weak var lettersActionKey: QKKeyButton?
+    private weak var lettersShiftKey: QKKeyButton?
+    private weak var lettersLangKey: QKKeyButton?
+
+    // Composition state (1:1 port of CatInputMethodService.kt)
     private var composingBuffer = ""
     private var pinnedT9Syllable: String? = nil
     private var currentCandidates: [Candidate] = []
     private var defaultActionLabel = "Send"
+
     private var isPrivacyField: Bool { CatSkinStore.shared.isPrivacyMode }
 
-    /// Text currently shown in the host field as marked (preedit) text, or "" when none.
     private var markedTextDisplay = ""
-    /// True while we are calling into textDocumentProxy from our own code.
     private var isMutatingHostText = false
-    /// Timestamp of the last textDocumentProxy mutation; host change notifications may arrive
-    /// synchronously or asynchronously after our own edits.
     private var lastOwnProxyMutationMs: Double = 0
 
     private let t9PunctCycle = ["，", "。", "？", "！", "@", "."]
@@ -40,37 +69,79 @@ final class KeyboardViewController: UIInputViewController {
         CatSkinStore.shared.isNativePreeditEnabled && !isPrivacyField
     }
 
+    private var colors: CatKeyboardColors {
+        CatSkinStore.shared.isDarkMode
+            ? CatKeyboardThemes.dark : CatKeyboardThemes.light
+    }
+
     override func loadView() {
         view = CatInputView()
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = CatSkinStore.shared.isDarkMode
-            ? CatKeyboardThemes.dark.background : CatKeyboardThemes.light.background
+        let store = CatSkinStore.shared
+        view.backgroundColor = colors.background
 
-        container = CatKeyboardContainer(soundEngine: soundEngine)
-        container.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(container)
+        // Height: quanpin pattern — fixed constraint at the user
+        // height (260-360, default 302), priority 999, plus a hard
+        // required cap so no panel can stretch the keyboard.
+        let clamped = min(max(302, 260), 360)
+        heightConstraint = view.heightAnchor.constraint(equalToConstant: clamped)
+        heightConstraint.priority = UILayoutPriority(999)
+        heightConstraint.isActive = true
+        maxHeightConstraint = view.heightAnchor.constraint(
+            lessThanOrEqualToConstant: clamped)
+        maxHeightConstraint.priority = .required
+        maxHeightConstraint.isActive = true
+
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        topBar.delegate = self
+        view.addSubview(topBar)
+
+        contentArea.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(contentArea)
+
+        catOverlay = CatOverlayView(frame: view.bounds)
+        catOverlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(catOverlay)
+
         NSLayoutConstraint.activate([
-            container.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            container.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            container.topAnchor.constraint(equalTo: view.topAnchor),
-            container.bottomAnchor.constraint(equalTo: view.bottomAnchor)
-        ])
-        preferredContentSize = CGSize(width: max(UIScreen.main.bounds.width, 320), height: 372)
-        container.clipsToBounds = true
+            topBar.topAnchor.constraint(equalTo: view.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 54),
 
-        container.onKeyPressed = { [weak self] key in self?.handleKey(key) }
-        container.onCandidateSelected = { [weak self] cand in self?.commitCandidate(cand) }
-        container.onDirectTextInsert = { [weak self] text in
-            guard let self = self else { return }
-            self.commitComposingIfNeeded()
-            self.insertTextRespectingMarked(text)
+            contentArea.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            contentArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            contentArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            contentArea.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            catOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            catOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            catOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            catOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        ])
+
+        // One key-press hook drives sound, haptics and the cat
+        // (double-paw strikes, sweat, combo, paw prints).
+        QKKeyButton.onAnyKeyPress = { [weak self] key in
+            guard let self, self.view.window != nil else { return }
+            self.soundEngine.playKeySound(key.feedback)
+            self.soundEngine.playHaptic(key.feedback)
+            let frame = key.convert(key.bounds, to: self.view)
+            self.catOverlay.onKeyStrike(
+                keyX: Float(frame.midX), keyY: Float(frame.midY),
+                type: key.feedback)
         }
-        container.onLayoutModeChanged = { [weak self] _ in self?.resetComposing() }
-        container.onHideKeyboardRequested = { [weak self] in self?.dismissKeyboard() }
-        container.onOpenSettingsRequested = { [weak self] in self?.openAppSettings() }
+
+        catOverlay.setSkin(store.skin)
+        catOverlay.setDarkMode(store.isDarkMode)
+        catOverlay.setPasswordMode(store.isPrivacyMode)
+        catOverlay.setHeaderHeight(56)
+
+        showPanel(.letters)
+        refreshActionLabel()
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.pinyinEngine.ensureLoaded()
@@ -80,32 +151,17 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         resetComposing()
-        container.refreshLocalization()
-        container.setCatSkin(CatSkinStore.shared.skin)
-        container.setPrivacyMode(CatSkinStore.shared.isPrivacyMode)
-        container.setFieldContext(preferAsciiEnglish: false)
-        container.catOverlay.onWindowVisibilityChanged(visible: true)
+        catOverlay.setSkin(CatSkinStore.shared.skin)
+        catOverlay.setDarkMode(CatSkinStore.shared.isDarkMode)
+        catOverlay.setPasswordMode(CatSkinStore.shared.isPrivacyMode)
+        catOverlay.onWindowVisibilityChanged(visible: true)
+        rebuildPanels()
         refreshActionLabel()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        container.catOverlay.onWindowVisibilityChanged(visible: false)
-        container.onHideCleanup()
-        resetComposing()
-    }
-
-    override func textDidChange(_ textInput: UITextInput?) {
-        super.textDidChange(textInput)
-        // Host text changed. Our own setMarkedText/insertText calls can bounce back here (sync or
-        // async), so ignore notifications that belong to our own mutations. Only external edits
-        // (caret move, paste, selection change) drop the pending composition.
-        guard !composingBuffer.isEmpty else { return }
-        if isMutatingHostText || nowMs - lastOwnProxyMutationMs < 250 { return }
-        if !markedTextDisplay.isEmpty {
-            let context = textDocumentProxy.documentContextBeforeInput ?? ""
-            if context.hasSuffix(markedTextDisplay) { return }
-        }
+        catOverlay.onWindowVisibilityChanged(visible: false)
         resetComposing()
     }
 
@@ -115,153 +171,378 @@ final class KeyboardViewController: UIInputViewController {
         guard bounds.height > 80 else { return }
         let sceneLandscape = view.window?.windowScene?.interfaceOrientation.isLandscape
         let landscape = sceneLandscape ?? (bounds.width > bounds.height)
-        // iOS 26 draws the globe / dictation dock inside the extension's bounds. Reserve it
-        // explicitly so the bottom key row is never covered, and ask for a WeChat-sized
-        // keyboard (rows ~46pt) instead of the cramped 300pt request that shrank keys.
-        let dock = max(view.safeAreaInsets.bottom, landscape ? 28 : 42)
-        container.configure(landscape: landscape, bottomInset: dock)
-        let desiredHeight: CGFloat = landscape ? 280 : 372
-        if abs(preferredContentSize.height - desiredHeight) > 0.5 ||
+        catOverlay.setCatScale(landscape ? 0.80 : 0.92)
+        catOverlay.setCatCenterX(bounds.width * 0.812)
+        let desired = clampedKeyboardHeight
+        if abs(preferredContentSize.height - desired) > 0.5 ||
             abs(preferredContentSize.width - bounds.width) > 0.5 {
-            preferredContentSize = CGSize(width: bounds.width, height: desiredHeight)
+            preferredContentSize = CGSize(width: bounds.width, height: desired)
         }
     }
 
+    private var clampedKeyboardHeight: CGFloat { min(max(302, 260), 360) }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        guard !composingBuffer.isEmpty else { return }
+        if isMutatingHostText || nowMs - lastOwnProxyMutationMs < 250 { return }
+        if !markedTextDisplay.isEmpty {
+            let context = textDocumentProxy.documentContextBeforeInput ?? ""
+            if context.hasSuffix(markedTextDisplay) { return }
+        }
+        resetComposing()
+    }
+
     @objc private func openAppSettings() {
-        // Keyboard extensions cannot launch the host App or open Settings URLs.
-        // Insert a short setup hint directly into the active text field instead.
+        // Keyboard extensions cannot launch the host App or Settings URLs.
         commitComposingIfNeeded()
         insertTextRespectingMarked(CatSkinStore.shared.effectiveCopyLanguage == .zh
             ? "设置 → 通用 → 键盘 → 猫咪输入法 → 允许完全访问"
             : "Settings → General → Keyboard → Cat Keyboard → Allow Full Access")
     }
 
-    // MARK: - Key Handling (1:1 port of handleKey)
+    // MARK: - Panel switching
 
-    private func handleKey(_ key: KeySpec) {
-        let mode = container.keyboardView.getLayoutMode()
+    private func showPanel(_ kind: PanelKind) {
+        activePanel = kind
+        contentArea.subviews.forEach { $0.removeFromSuperview() }
+        let panel: UIView
+        switch kind {
+        case .letters:
+            panel = buildLettersPanel()
+            lettersPanel = panel
+        case .nine:
+            panel = buildNinePanel()
+            ninePanel = panel
+        case .symbols:
+            if symbolsPanel == nil { symbolsPanel = buildSymbolsPanel() }
+            panel = symbolsPanel!
+        case .emoji:
+            if emojiPanel == nil { emojiPanel = buildEmojiPanel() }
+            panel = emojiPanel!
+        case .settings:
+            if settingsPanel == nil { settingsPanel = buildSettingsPanel() }
+            panel = settingsPanel!
+        case .layouts:
+            if layoutsPanel == nil { layoutsPanel = buildLayoutsPanel() }
+            panel = layoutsPanel!
+        case .cats:
+            if catsPanel == nil { catsPanel = buildCatsPanel() }
+            panel = catsPanel!
+        }
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        contentArea.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.topAnchor.constraint(equalTo: contentArea.topAnchor),
+            panel.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor),
+            panel.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor)
+        ])
+    }
+
+    /// Drops cached side panels so theme / language changes re-render.
+    private func rebuildPanels() {
+        symbolsPanel = nil
+        emojiPanel = nil
+        settingsPanel = nil
+        layoutsPanel = nil
+        catsPanel = nil
+        lettersPanel = nil
+        ninePanel = nil
+        showPanel(activePanel == .nine ? .nine : activePanel)
+    }
+
+    private func buildLettersPanel() -> UIView {
+        let store = CatSkinStore.shared
+        let mode = store.layoutMode
+        let copy = AppStrings.current()
+        return QKPanels.letters26(
+            mode: mode, uppercase: lettersUppercase,
+            colors: colors, copy: copy,
+            actionLabel: composingBuffer.isEmpty ? defaultActionLabel : copy.keyConfirm,
+            onActionKeyBuilt: { [weak self] key in self?.lettersActionKey = key },
+            onTap: { [weak self] ch in self?.handleChar(ch) },
+            onShift: { [weak self] in
+                guard let self else { return }
+                self.lettersUppercase.toggle()
+                self.rebuildLettersPanelOnly()
+            },
+            onDelete: { [weak self] in self?.handleBackspace() },
+            onSymbols: { [weak self] in self?.showPanel(.symbols) },
+            onComma: { [weak self] in self?.handleComma() },
+            onPeriod: { [weak self] in self?.handlePeriod() },
+            onSpace: { [weak self] in self?.handleSpace() },
+            onLangToggle: { [weak self] in self?.handleLangToggle() },
+            onAction: { [weak self] in self?.handleAction() }
+        )
+    }
+
+    /// Rebuild just the letters panel in place (shift toggle).
+    private func rebuildLettersPanelOnly() {
+        guard activePanel == .letters, let old = lettersPanel else { return }
+        let fresh = buildLettersPanel()
+        fresh.translatesAutoresizingMaskIntoConstraints = false
+        contentArea.addSubview(fresh)
+        NSLayoutConstraint.activate([
+            fresh.topAnchor.constraint(equalTo: contentArea.topAnchor),
+            fresh.bottomAnchor.constraint(equalTo: contentArea.bottomAnchor),
+            fresh.leadingAnchor.constraint(equalTo: contentArea.leadingAnchor),
+            fresh.trailingAnchor.constraint(equalTo: contentArea.trailingAnchor)
+        ])
+        old.removeFromSuperview()
+        lettersPanel = fresh
+    }
+
+    private func buildNinePanel() -> UIView {
+        return QKPanels.nineGrid(
+            colors: colors,
+            onTapDigit: { [weak self] digit in self?.handleT9Digit(digit) },
+            onDelete: { [weak self] in self?.handleBackspace() },
+            onSymbols: { [weak self] in self?.showPanel(.symbols) },
+            onComma: { [weak self] in self?.handleComma() },
+            onPeriod: { [weak self] in self?.handlePeriod() },
+            onSpace: { [weak self] in self?.handleSpace() },
+            onLangToggle: { [weak self] in self?.handleLangToggle() },
+            onAction: { [weak self] in self?.handleAction() }
+        )
+    }
+
+    private func buildSymbolsPanel() -> UIView {
+        QKPanels.symbolsPanel(
+            colors: colors,
+            onTapSymbol: { [weak self] symbol in
+                guard let self else { return }
+                self.commitComposingIfNeeded()
+                self.insertTextRespectingMarked(symbol)
+            },
+            onBack: { [weak self] in
+                guard let self else { return }
+                self.showPanel(CatSkinStore.shared.layoutMode == .pinyin9 ? .nine : .letters)
+            })
+    }
+
+    private func loadEmojiList() -> [String] {
+        guard let url = Bundle.main.url(forResource: "emoji_pinyin",
+                                        withExtension: "tsv"),
+              let text = try? String(contentsOf: url, encoding: .utf8)
+        else { return [] }
+        var seen = Set<String>()
+        var out: [String] = []
+        for line in text.split(separator: "\n") {
+            let cols = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard cols.count >= 2 else { continue }
+            for emoji in cols[1].split(separator: ",") {
+                let e = String(emoji)
+                if seen.insert(e).inserted { out.append(e) }
+            }
+        }
+        return out
+    }
+
+    private func buildEmojiPanel() -> UIView {
+        QKPanels.emojiPanel(
+            emojis: loadEmojiList(),
+            colors: colors,
+            onTapEmoji: { [weak self] emoji in
+                guard let self else { return }
+                self.commitComposingIfNeeded()
+                self.insertTextRespectingMarked(emoji)
+            },
+            onBack: { [weak self] in
+                guard let self else { return }
+                self.showPanel(CatSkinStore.shared.layoutMode == .pinyin9 ? .nine : .letters)
+            })
+    }
+
+    private func buildSettingsPanel() -> UIView {
+        QKSidePanels.settingsPanel(
+            colors: colors, dark: CatSkinStore.shared.isDarkMode,
+            copy: AppStrings.current(),
+            onTapTile: { [weak self] id in self?.handleSettingTile(id) })
+    }
+
+    private func buildLayoutsPanel() -> UIView {
+        QKSidePanels.layoutsPanel(
+            colors: colors, dark: CatSkinStore.shared.isDarkMode,
+            copy: AppStrings.current(),
+            current: CatSkinStore.shared.layoutMode,
+            onTapLayout: { [weak self] mode in
+                guard let self else { return }
+                CatSkinStore.shared.layoutMode = mode
+                self.commitComposingIfNeeded()
+                self.rebuildPanels()
+                self.showPanel(mode == .pinyin9 ? .nine : .letters)
+            })
+    }
+
+    private func buildCatsPanel() -> UIView {
+        QKSidePanels.catsPanel(
+            colors: colors, dark: CatSkinStore.shared.isDarkMode,
+            copy: AppStrings.current(),
+            current: CatSkinStore.shared.skin,
+            onTapCat: { [weak self] skin in
+                guard let self else { return }
+                CatSkinStore.shared.skin = skin
+                self.catOverlay.setSkin(skin)
+                self.rebuildPanels()
+            })
+    }
+
+    private func handleSettingTile(_ id: String) {
+        let store = CatSkinStore.shared
+        switch id {
+        case "sound": store.isSoundEnabled.toggle()
+            topBar.syncSoundIcon()
+        case "haptic": store.isHapticEnabled.toggle()
+        case "theme":
+            store.isDarkMode.toggle()
+            applyTheme()
+        case "uiLang": store.uiLanguage = store.uiLanguage.next
+        case "privacy":
+            store.isPrivacyMode.toggle()
+            catOverlay.setPasswordMode(store.isPrivacyMode)
+        case "preedit": store.isNativePreeditEnabled.toggle()
+        case "systemClick": store.isSystemClickEnabled.toggle()
+        case "openSettings": openAppSettings()
+        default: break
+        }
+        settingsPanel = nil
+        showPanel(.settings)
+    }
+
+    private func applyTheme() {
+        view.backgroundColor = colors.background
+        rebuildTopBar()
+        rebuildPanels()
+    }
+
+    private func rebuildTopBar() {
+        topBar.removeFromSuperview()
+        let fresh = QKTopBar()
+        fresh.delegate = self
+        fresh.translatesAutoresizingMaskIntoConstraints = false
+        topBar = fresh
+        view.addSubview(topBar)
+        view.bringSubviewToFront(catOverlay)
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topBar.heightAnchor.constraint(equalToConstant: 54)
+        ])
+        if composingBuffer.isEmpty {
+            topBar.showToolbar()
+        } else {
+            refreshCandidates()
+        }
+    }
+
+    // MARK: - Key handling (port of handleKey)
+
+    private func handleChar(_ ch: String) {
+        let mode = CatSkinStore.shared.layoutMode
         let proxy = textDocumentProxy
-
-        switch key.code {
-        case .char:
-            let ch = key.value
-            let isAsciiLetter = ch.count == 1 && ch.lowercased().first.map {
-                ("a"..."z").contains($0)
-            } ?? false
-            // Privacy mode only hides the cat's eyes and paw marks; typing must keep working in
-            // every layout (previously the guard made T9 digits dead keys while privacy was on).
-            if mode == .pinyin26 && !container.keyboardView.isSymbols() && isAsciiLetter {
-                composingBuffer += ch.lowercased()
-                refreshCandidates()
-            } else {
-                commitComposingIfNeeded()
-                insertTextRespectingMarked(ch)
-                if container.keyboardView.isShift() && mode == .english26 {
-                    container.keyboardView.setShift(false)
-                }
-            }
-
-        case .t9Digit:
-            let digit = key.value
-            if digit.count == 1, ("2"..."9").contains(digit.first!) {
-                composingBuffer += digit
-                pinnedT9Syllable = nil
-                refreshCandidates()
-            }
-
-        case .t9Syllable:
-            if !composingBuffer.isEmpty && !key.value.isEmpty {
-                pinnedT9Syllable = pinnedT9Syllable?.lowercased() == key.value.lowercased() ? nil : key.value
-                refreshCandidates()
-            }
-
-        case .t9Punct:
+        let isAsciiLetter = ch.count == 1 && ch.lowercased().first.map {
+            ("a"..."z").contains($0)
+        } ?? false
+        if mode == .pinyin26 && activePanel == .letters && isAsciiLetter {
+            composingBuffer += ch.lowercased()
+            refreshCandidates()
+        } else {
             commitComposingIfNeeded()
-            let now = nowMs
-            let prevPunct = t9PunctCycle[t9PunctIndex]
-            let before = proxy.documentContextBeforeInput ?? ""
-            if now - lastT9PunctTapMs < 650 && before.hasSuffix(prevPunct) {
-                t9PunctIndex = (t9PunctIndex + 1) % t9PunctCycle.count
-                withProxyMutation { proxy.deleteBackward() }
-                insertTextRespectingMarked(t9PunctCycle[t9PunctIndex])
-            } else {
-                t9PunctIndex = 0
-                insertTextRespectingMarked(t9PunctCycle[0])
-            }
-            lastT9PunctTapMs = now
-
-        case .clearComposing:
-            resetComposing()
-
-        case .comma:
-            commitComposingIfNeeded()
-            insertTextRespectingMarked(key.value)
-
-        case .backspace:
-            if !composingBuffer.isEmpty {
-                composingBuffer.removeLast()
-                pinnedT9Syllable = nil
-                refreshCandidates()
-            } else {
-                deleteOneGraphemeBeforeCursor()
-            }
-
-        case .space:
-            if !composingBuffer.isEmpty {
-                if let first = currentCandidates.first {
-                    commitCandidate(first)
-                } else {
-                    // No candidate (e.g. raw letters with no match): commit the raw buffer first
-                    // so it is not silently replaced when the space is inserted.
-                    commitText(composingBuffer)
-                    clearComposingInternal()
-                    insertTextRespectingMarked(" ")
-                }
-            } else if mode == .english26 {
-                let now = nowMs
-                let before = proxy.documentContextBeforeInput ?? ""
-                let prevChar = before.dropLast().last
-                let isLetterOrDigit = prevChar?.isLetter == true || prevChar?.isNumber == true
-                if now - lastEnglishSpaceMs < 420 && before.count >= 2 &&
-                    before.hasSuffix(" ") && isLetterOrDigit {
-                    withProxyMutation { proxy.deleteBackward() }
-                    insertTextRespectingMarked(". ")
-                    lastEnglishSpaceMs = 0
-                } else {
-                    insertTextRespectingMarked(" ")
-                    lastEnglishSpaceMs = now
-                }
-            } else {
-                insertTextRespectingMarked(" ")
-            }
-
-        case .shift:
-            if mode == .english26 { container.keyboardView.setShift(!container.keyboardView.isShift()) }
-
-        case .modeSymbols:
-            commitComposingIfNeeded()
-            container.keyboardView.setSymbolsMode(!container.keyboardView.isSymbols())
-
-        case .langToggle:
-            commitComposingIfNeeded()
-            let next: KeyboardLayoutMode = mode.isChinese
-                ? .english26 : CatSkinStore.shared.preferredChineseLayout
-            container.applyLayoutMode(next, persist: true)
-
-        case .action:
-            if !composingBuffer.isEmpty {
-                if let first = currentCandidates.first { commitCandidate(first) }
-                else {
-                    commitText(composingBuffer)
-                    clearComposingInternal()
-                }
-            } else {
-                insertTextRespectingMarked("\n")
+            insertTextRespectingMarked(lettersUppercase ? ch : ch.lowercased())
+            if lettersUppercase && mode == .english26 {
+                lettersUppercase = false
+                rebuildLettersPanelOnly()
             }
         }
     }
 
-    /// Best-effort grapheme-cluster deletion using documentContextBeforeInput when available.
+    private func handleT9Digit(_ digit: String) {
+        guard digit.count == 1, ("2"..."9").contains(digit.first!) else { return }
+        composingBuffer += digit
+        pinnedT9Syllable = nil
+        refreshCandidates()
+    }
+
+    private func handleComma() {
+        commitComposingIfNeeded()
+        let isChinese = CatSkinStore.shared.layoutMode.isChinese
+        insertTextRespectingMarked(isChinese ? "，" : ",")
+    }
+
+    private func handlePeriod() {
+        commitComposingIfNeeded()
+        let isChinese = CatSkinStore.shared.layoutMode.isChinese
+        insertTextRespectingMarked(isChinese ? "。" : ".")
+    }
+
+    private func handleBackspace() {
+        if !composingBuffer.isEmpty {
+            composingBuffer.removeLast()
+            pinnedT9Syllable = nil
+            refreshCandidates()
+        } else {
+            deleteOneGraphemeBeforeCursor()
+        }
+    }
+
+    private func handleSpace() {
+        let proxy = textDocumentProxy
+        let mode = CatSkinStore.shared.layoutMode
+        if !composingBuffer.isEmpty {
+            if let first = currentCandidates.first {
+                commitCandidate(first)
+            } else {
+                commitText(composingBuffer)
+                clearComposingInternal()
+                insertTextRespectingMarked(" ")
+            }
+        } else if mode == .english26 {
+            let now = nowMs
+            let before = proxy.documentContextBeforeInput ?? ""
+            let prevChar = before.dropLast().last
+            let isLetterOrDigit = prevChar?.isLetter == true || prevChar?.isNumber == true
+            if now - lastEnglishSpaceMs < 420 && before.count >= 2 &&
+                before.hasSuffix(" ") && isLetterOrDigit {
+                withProxyMutation { proxy.deleteBackward() }
+                insertTextRespectingMarked(". ")
+                lastEnglishSpaceMs = 0
+            } else {
+                insertTextRespectingMarked(" ")
+                lastEnglishSpaceMs = now
+            }
+        } else {
+            insertTextRespectingMarked(" ")
+        }
+    }
+
+    private func handleLangToggle() {
+        commitComposingIfNeeded()
+        let store = CatSkinStore.shared
+        let mode = store.layoutMode
+        let next: KeyboardLayoutMode = mode.isChinese
+            ? .english26 : store.preferredChineseLayout
+        store.layoutMode = next
+        lettersUppercase = false
+        rebuildPanels()
+        showPanel(next == .pinyin9 ? .nine : .letters)
+    }
+
+    private func handleAction() {
+        if !composingBuffer.isEmpty {
+            if let first = currentCandidates.first {
+                commitCandidate(first)
+            } else {
+                commitText(composingBuffer)
+                clearComposingInternal()
+            }
+        } else {
+            insertTextRespectingMarked("\n")
+        }
+    }
+
+    /// Best-effort grapheme-cluster deletion (ZWJ / emoji / flags).
     private func deleteOneGraphemeBeforeCursor() {
         let proxy = textDocumentProxy
         guard let before = proxy.documentContextBeforeInput, !before.isEmpty else {
@@ -306,7 +587,7 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    // MARK: - Host Text Synchronisation
+    // MARK: - Host text sync
 
     private func withProxyMutation(_ body: () -> Void) {
         isMutatingHostText = true
@@ -315,7 +596,6 @@ final class KeyboardViewController: UIInputViewController {
         isMutatingHostText = false
     }
 
-    /// Inserts committed text, replacing any active marked (preedit) text instead of appending to it.
     private func insertTextRespectingMarked(_ text: String) {
         if markedTextDisplay.isEmpty {
             withProxyMutation { textDocumentProxy.insertText(text) }
@@ -324,7 +604,6 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Mirrors the on-screen composition into the host field as marked text (or clears it).
     private func syncMarkedText(_ display: String) {
         guard shouldUseNativePreedit, !display.isEmpty else {
             clearMarkedText()
@@ -339,7 +618,6 @@ final class KeyboardViewController: UIInputViewController {
         markedTextDisplay = display
     }
 
-    /// Removes the marked text from the host without committing anything.
     private func clearMarkedText() {
         guard !markedTextDisplay.isEmpty else { return }
         withProxyMutation {
@@ -349,7 +627,6 @@ final class KeyboardViewController: UIInputViewController {
         markedTextDisplay = ""
     }
 
-    /// Replaces the active marked text with final text and commits it (unmarks it).
     private func commitText(_ text: String) {
         guard !text.isEmpty else { return }
         if markedTextDisplay.isEmpty {
@@ -364,11 +641,11 @@ final class KeyboardViewController: UIInputViewController {
         markedTextDisplay = ""
     }
 
-    // MARK: - Composition & Candidates
+    // MARK: - Composition & candidates
 
     private func refreshCandidates() {
         let raw = composingBuffer
-        let mode = container.keyboardView.getLayoutMode()
+        let mode = CatSkinStore.shared.layoutMode
         if raw.isEmpty {
             clearComposingInternal()
             return
@@ -376,17 +653,18 @@ final class KeyboardViewController: UIInputViewController {
         if mode == .pinyin9 {
             let res = pinyinEngine.queryT9(raw, pinnedSyllable: pinnedT9Syllable)
             currentCandidates = res.candidates
-            container.updateCandidates(res.displayPinyin, res.candidates)
-            container.setCandidateLengths(res.candidates.map { $0.consumedLen })
-            container.keyboardView.setT9State(composing: true, syllables: res.matchedSyllables,
-                                              pinned: pinnedT9Syllable)
+            let items = res.candidates.map {
+                QKCandidateView.Item(text: $0.text, isEmoji: $0.isEmoji)
+            }
+            topBar.showCandidates(res.displayPinyin, items)
             syncMarkedText(res.displayPinyin)
         } else {
             currentCandidates = pinyinEngine.query(raw)
             let display = pinyinEngine.formatComposing(raw)
-            container.updateCandidates(display, currentCandidates)
-            container.setCandidateLengths(currentCandidates.map { $0.consumedLen })
-            container.keyboardView.setComposingActive(true)
+            let items = currentCandidates.map {
+                QKCandidateView.Item(text: $0.text, isEmoji: $0.isEmoji)
+            }
+            topBar.showCandidates(display, items)
             syncMarkedText(display)
         }
         refreshActionLabel()
@@ -395,21 +673,20 @@ final class KeyboardViewController: UIInputViewController {
     private func refreshActionLabel() {
         let copy = AppStrings.current()
         defaultActionLabel = copy.keySend
-        container.keyboardView.setActionLabel(composingBuffer.isEmpty ? defaultActionLabel : copy.keyConfirm)
+        lettersActionKey?.setTitle(
+            composingBuffer.isEmpty ? defaultActionLabel : copy.keyConfirm,
+            fontSize: 15.5)
     }
 
     private func commitCandidate(_ candidate: Candidate) {
-        let mode = container.keyboardView.getLayoutMode()
         commitText(candidate.text)
         pinyinEngine.recordSelection(candidate.text)
-
         let consumed = min(max(candidate.consumedLen, 0), composingBuffer.count)
         if consumed == 0 || consumed == composingBuffer.count {
-            // consumed == 0 would otherwise re-show the same candidates forever.
             clearComposingInternal()
         } else {
             composingBuffer.removeFirst(consumed)
-            if mode == .pinyin9 { pinnedT9Syllable = nil }
+            if CatSkinStore.shared.layoutMode == .pinyin9 { pinnedT9Syllable = nil }
             refreshCandidates()
         }
     }
@@ -419,8 +696,7 @@ final class KeyboardViewController: UIInputViewController {
             clearMarkedText()
             return
         }
-        let mode = container.keyboardView.getLayoutMode()
-        let text = (mode == .pinyin9 && !currentCandidates.isEmpty)
+        let text = (CatSkinStore.shared.layoutMode == .pinyin9 && !currentCandidates.isEmpty)
             ? currentCandidates[0].text : composingBuffer
         commitText(text)
         clearComposingInternal()
@@ -431,12 +707,49 @@ final class KeyboardViewController: UIInputViewController {
         composingBuffer = ""
         pinnedT9Syllable = nil
         currentCandidates = []
-        container.updateCandidates("", [])
-        container.setCandidateLengths([])
-        container.keyboardView.setT9State(composing: false, syllables: [], pinned: nil)
-        container.keyboardView.setComposingActive(false)
+        topBar.showToolbar()
         refreshActionLabel()
     }
 
     private func resetComposing() { clearComposingInternal() }
+}
+
+// MARK: - QKTopBarDelegate
+
+extension KeyboardViewController: QKTopBarDelegate {
+    func topBar(_ bar: QKTopBar, didTap slot: QKTopBar.Slot) {
+        switch slot {
+        case .layouts:
+            commitComposingIfNeeded()
+            showPanel(activePanel == .layouts ? .letters : .layouts)
+        case .cats:
+            commitComposingIfNeeded()
+            showPanel(activePanel == .cats ? activeTypingPanel() : .cats)
+        case .emoji:
+            commitComposingIfNeeded()
+            showPanel(activePanel == .emoji ? activeTypingPanel() : .emoji)
+        case .settings:
+            commitComposingIfNeeded()
+            showPanel(activePanel == .settings ? activeTypingPanel() : .settings)
+        case .sound:
+            CatSkinStore.shared.isSoundEnabled.toggle()
+            bar.syncSoundIcon()
+        case .hide:
+            resetComposing()
+            dismissKeyboard()
+        }
+    }
+
+    private func activeTypingPanel() -> PanelKind {
+        CatSkinStore.shared.layoutMode == .pinyin9 ? .nine : .letters
+    }
+
+    func topBar(_ bar: QKTopBar, didSelectCandidateAt index: Int) {
+        guard index < currentCandidates.count else { return }
+        commitCandidate(currentCandidates[index])
+    }
+
+    func topBarDidRequestHide(_ bar: QKTopBar) {
+        clearComposingInternal()
+    }
 }
