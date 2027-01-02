@@ -74,6 +74,8 @@ enum QKPanels {
                           onTap: @escaping (String) -> Void,
                           onShift: @escaping () -> Void,
                           onDelete: @escaping () -> Void,
+                          onSwipeDeleteLeft: (() -> Void)? = nil,
+                          onSwipeDeleteRestore: (() -> Void)? = nil,
                           onNumbers: @escaping () -> Void,
                           onComma: @escaping () -> Void,
                           onHoldComma: @escaping () -> Void,
@@ -117,6 +119,8 @@ enum QKPanels {
                              fontSize: 19, colors: colors, onTap: onDelete)
         delete.isDeleteRepeat = true
         delete.blocksCursorPan = true
+        delete.onSwipeDeleteLeft = onSwipeDeleteLeft
+        delete.onSwipeDeleteRestore = onSwipeDeleteRestore
         delete.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let row3 = rowStack([shift] + letters3.enumerated().map { idx, ch in
             makeKey(title: display(ch), role: .letter,

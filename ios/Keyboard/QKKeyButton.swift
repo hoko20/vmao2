@@ -37,6 +37,11 @@ final class QKKeyButton: UIControl {
     /// Cursor-pan exclusion: delete keys swallow the pan so the
     /// slide gestures never fight cursor movement.
     var blocksCursorPan = false
+    /// quanpin delete-gesture parity: slide left deletes one char
+    /// per step (each step pushes the deleted char to the
+    /// controller's undo stack); sliding right afterwards restores.
+    var onSwipeDeleteLeft: (() -> Void)?
+    var onSwipeDeleteRestore: (() -> Void)?
 
     private var repeatTimer: Timer?
     private var repeatDelayWork: DispatchWorkItem?
@@ -44,6 +49,12 @@ final class QKKeyButton: UIControl {
     private var touchStartY: CGFloat = 0
     private var gestureConsumed = false
     private var restingBg: UIColor = .white
+    // delete-slide tracking
+    private var deleteLastX: CGFloat = 0
+    private var deleteSwipeActive = false
+    private var deleteSwipeAccumX: CGFloat = 0
+    private var deleteStepAccum: CGFloat = 0
+    private var deleteStepAccumR: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -140,6 +151,12 @@ final class QKKeyButton: UIControl {
         touchStartY = touch.location(in: self).y
         gestureConsumed = false
         setPressedStyle(on: true)
+        if isDeleteRepeat {
+            deleteLastX = touch.location(in: self).x
+            deleteSwipeActive = false
+            deleteStepAccum = 0
+            deleteStepAccumR = 0
+        }
         if alternate == nil && holdAction == nil {
             // Mode A: fire immediately (rollover typing).
             fire()
@@ -163,8 +180,39 @@ final class QKKeyButton: UIControl {
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesMoved(touches, with: event)
-        guard let touch = touches.first, alternate != nil,
-              !gestureConsumed else { return }
+        guard let touch = touches.first else { return }
+        // quanpin delete gestures: horizontal slide on the delete
+        // key disables auto-repeat and steps per 28pt — leftward
+        // deletes (controller keeps the undo stack), rightward
+        // restores the deleted characters.
+        if isDeleteRepeat {
+            let x = touch.location(in: self).x
+            let dx = x - deleteLastX
+            deleteLastX = x
+            if !deleteSwipeActive {
+                deleteSwipeAccumX += dx
+                if abs(deleteSwipeAccumX) > 14 {
+                    deleteSwipeActive = true
+                    stopRepeat()
+                    deleteStepAccum = 0
+                    deleteStepAccumR = 0
+                }
+            } else if dx < 0 {
+                deleteStepAccum += -dx
+                while deleteStepAccum >= 28 {
+                    deleteStepAccum -= 28
+                    onSwipeDeleteLeft?()
+                }
+            } else if dx > 0 {
+                deleteStepAccumR += dx
+                while deleteStepAccumR >= 28 {
+                    deleteStepAccumR -= 28
+                    onSwipeDeleteRestore?()
+                }
+            }
+            return
+        }
+        guard alternate != nil, !gestureConsumed else { return }
         let dy = touchStartY - touch.location(in: self).y
         if dy > 24 {
             gestureConsumed = true

@@ -2,7 +2,7 @@ name: CatKeyboard
 options:
   bundleIdPrefix: com.catime.keyboard
   deploymentTarget:
-    iOS: "15.0"
+    iOS: "16.0"
   createIntermediateGroups: true
   xcodeVersion: "15.0"
 

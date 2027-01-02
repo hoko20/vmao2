@@ -22,7 +22,7 @@ permissions:
 jobs:
   build-unsigned-ipa:
     name: macOS build (unsigned IPA)
-    runs-on: macos-15
+    runs-on: macos-26  # iOS 26 SDK: host app compiles the Liquid Glass APIs
     timeout-minutes: 40
     steps:
       - name: Checkout

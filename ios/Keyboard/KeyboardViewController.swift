@@ -69,6 +69,9 @@ final class KeyboardViewController: UIInputViewController {
     private var exprBuffer = ""
     /// Cumulative pan translation for cursor stepping.
     private var cursorPanAccumulator: CGFloat = 0
+    /// Deleted characters from the delete-key left-slide gesture,
+    /// restored one per right-slide step.
+    private var deletedUndoStack: [String] = []
 
     private var isPrivacyField: Bool { CatSkinStore.shared.isPrivacyMode }
 
@@ -155,6 +158,10 @@ final class KeyboardViewController: UIInputViewController {
             self.catOverlay.onKeyStrike(
                 keyX: Float(frame.midX), keyY: Float(frame.midY),
                 type: key.feedback)
+            // New delete press resets the slide-restore stack.
+            if key.isDeleteRepeat {
+                self.deletedUndoStack.removeAll()
+            }
         }
 
         // Slide anywhere (except the delete keys) moves the cursor:
@@ -310,6 +317,8 @@ final class KeyboardViewController: UIInputViewController {
                 self.rebuildLettersPanelOnly()
             },
             onDelete: { [weak self] in self?.handleBackspace() },
+            onSwipeDeleteLeft: { [weak self] in self?.deleteSlideStep() },
+            onSwipeDeleteRestore: { [weak self] in self?.restoreSlideStep() },
             onNumbers: { [weak self] in self?.enterNumbersPanel() },
             onComma: { [weak self] in self?.handleComma() },
             onHoldComma: { [weak self] in self?.showPunctuationBar() },
@@ -669,6 +678,25 @@ final class KeyboardViewController: UIInputViewController {
         composingBuffer += digit
         pinnedT9Syllable = nil
         refreshCandidates()
+    }
+
+    // MARK: - Delete slide gestures (quanpin parity)
+
+    /// Left-slide step: drop the grapheme before the caret onto the
+    /// undo stack. Uses the same cluster-aware deletion as the tap.
+    private func deleteSlideStep() {
+        guard let before = textDocumentProxy.documentContextBeforeInput,
+              !before.isEmpty else { return }
+        let last = String(before.suffix(1))
+        deletedUndoStack.append(last)
+        deleteOneGraphemeBeforeCursor()
+    }
+
+    /// Right-slide step: re-insert the most recently slide-deleted
+    /// character.
+    private func restoreSlideStep() {
+        guard let ch = deletedUndoStack.popLast() else { return }
+        textDocumentProxy.insertText(ch)
     }
 
     private func handleComma() {
