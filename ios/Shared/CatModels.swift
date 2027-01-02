@@ -393,6 +393,7 @@ final class CatSkinStore {
     private let keyKeyboardHeight = "keyboard_height"
     private let keyHapticIntensity = "haptic_intensity"
     private let keyClipboard = "clipboard_history"
+    private let keySoundPack = "cat_sound_pack"
 
     private init() {}
 
@@ -517,6 +518,16 @@ final class CatSkinStore {
             let clamped = newValue > 0 ? min(max(newValue, 260), 360) : 0
             writeDouble(keyKeyboardHeight, value: clamped)
         }
+    }
+
+    /// Key-sound timbre pack: "standard" (per-row depth) or
+    /// "bright" (a touch higher). Reloads row sounds on change.
+    var catSoundPack: String {
+        get {
+            let v = readString(keySoundPack, default: "standard")
+            return v == "bright" ? "bright" : "standard"
+        }
+        set { writeString(keySoundPack, value: newValue == "bright" ? "bright" : "standard") }
     }
 
     /// Impact feedback strength, 0.1...1.0 (default 0.75).

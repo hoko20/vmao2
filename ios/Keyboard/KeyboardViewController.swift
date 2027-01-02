@@ -152,7 +152,11 @@ final class KeyboardViewController: UIInputViewController {
         // (double-paw strikes, sweat, combo, paw prints).
         QKKeyButton.onAnyKeyPress = { [weak self] key in
             guard let self, self.view.window != nil else { return }
-            self.soundEngine.playKeySound(key.feedback)
+            if key.feedback == .letter, key.soundRow > 0 {
+                self.soundEngine.playTapSound(row: key.soundRow)
+            } else {
+                self.soundEngine.playKeySound(key.feedback)
+            }
             self.soundEngine.playHaptic(key.feedback)
             let frame = key.convert(key.bounds, to: self.view)
             self.catOverlay.onKeyStrike(
@@ -177,6 +181,9 @@ final class KeyboardViewController: UIInputViewController {
         catOverlay.setDarkMode(store.isDarkMode)
         catOverlay.setPasswordMode(store.isPrivacyMode)
         catOverlay.setHeaderHeight(56)
+        catOverlay.onComboMilestone = { [weak self] in
+            self?.soundEngine.playPurr()
+        }
 
         showPanel(.letters)
         refreshActionLabel()
@@ -614,6 +621,9 @@ final class KeyboardViewController: UIInputViewController {
             catOverlay.setPasswordMode(store.isPrivacyMode)
         case "preedit": store.isNativePreeditEnabled.toggle()
         case "systemClick": store.isSystemClickEnabled.toggle()
+        case "soundPack":
+            store.catSoundPack = store.catSoundPack == "bright" ? "standard" : "bright"
+            soundEngine.reloadRowSounds()
         case "openSettings": openAppSettings()
         default: break
         }
@@ -899,7 +909,7 @@ final class KeyboardViewController: UIInputViewController {
             topBar.showCandidates(res.displayPinyin, items)
             syncMarkedText(res.displayPinyin)
         } else {
-            currentCandidates = pinyinEngine.query(raw)
+            currentCandidates = pinyinEngine.queryEnhanced(raw)
             let display = pinyinEngine.formatComposing(raw)
             let items = currentCandidates.map {
                 QKCandidateView.Item(text: $0.text, isEmoji: $0.isEmoji)

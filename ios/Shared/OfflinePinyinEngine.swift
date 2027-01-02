@@ -43,6 +43,7 @@ final class OfflinePinyinEngine {
         loadPhrases()
         loadEmojis()
         buildT9Indexes()
+        loadPersistedLearning()
         loaded = true
     }
 
@@ -169,6 +170,34 @@ final class OfflinePinyinEngine {
 
     func recordSelection(_ word: String) {
         userBoost[word, default: 0] += 500
+        persistLearning()
+    }
+
+    /// 学习调频持久化: top boosts survive keyboard restarts
+    /// (defaults-backed, capped to keep defaults small).
+    private func persistLearning() {
+        let defaults = UserDefaults.standard
+        guard var stored = defaults.dictionary(forKey: "pinyin_user_boost")
+            as? [String: Int] else {
+            defaults.set(userBoost, forKey: "pinyin_user_boost")
+            return
+        }
+        for (word, boost) in userBoost {
+            stored[word] = max(stored[word] ?? 0, boost)
+        }
+        let trimmed = Dictionary(stored
+            .sorted { $0.value > $1.value }
+            .prefix(200), uniquingKeysWith: { a, _ in a })
+        defaults.set(trimmed, forKey: "pinyin_user_boost")
+    }
+
+    private func loadPersistedLearning() {
+        guard let stored = UserDefaults.standard
+            .dictionary(forKey: "pinyin_user_boost") as? [String: Int]
+        else { return }
+        for (word, boost) in stored {
+            userBoost[word] = max(userBoost[word] ?? 0, boost)
+        }
     }
 
     // MARK: - 26-Key Pinyin Query
@@ -423,5 +452,166 @@ final class OfflinePinyinEngine {
             }
         }
         return res
+    }
+}
+
+// MARK: - Enhanced query: sentence composition + neighbor-key correction
+
+extension OfflinePinyinEngine {
+
+    /// qwerty 相邻键表（纠错用）。
+    private static let neighborKeys: [Character: [Character]] = [
+        "q": ["w", "a"], "w": ["q", "e", "s"], "e": ["w", "r", "d"],
+        "r": ["e", "t", "f"], "t": ["r", "y", "g"], "y": ["t", "u", "h"],
+        "u": ["y", "i", "j"], "i": ["u", "o", "k"], "o": ["i", "p", "l"],
+        "p": ["o"], "a": ["q", "s", "z"], "s": ["a", "w", "d", "z", "x"],
+        "d": ["s", "e", "f", "x", "c"], "f": ["d", "r", "g", "c", "v"],
+        "g": ["f", "t", "h", "v", "b"], "h": ["g", "y", "j", "b", "n"],
+        "j": ["h", "u", "k", "n", "m"], "k": ["j", "i", "l", "m"],
+        "l": ["k", "o"], "z": ["a", "x"], "x": ["z", "s", "c"],
+        "c": ["x", "d", "v"], "v": ["c", "f", "b"], "b": ["v", "g", "n"],
+        "n": ["b", "h", "m"], "m": ["n", "j"],
+    ]
+
+    /// 整句组句：Viterbi 式 DP，把输入切成词典条目（单字/词组）
+    /// 的最优序列。每个状态保留 top-2 部分路径，输出前几名整句。
+    /// 得分 = 条目分数和 + 每词长度奖励（少词长词优先）。
+    private struct SentencePath {
+        var score: Int
+        var words: [String]
+        var position: Int
+    }
+
+    func composeSentences(_ input: String, maxCount: Int = 3)
+        -> [(text: String, score: Int)] {
+        var dp: [SentencePath] = [SentencePath(score: 0, words: [], position: 0)]
+        var finished: [SentencePath] = []
+
+        let maxWordLen = 12
+        var guardCounter = 0
+        while !dp.isEmpty {
+            guardCounter += 1
+            if guardCounter > 400 { break }
+            var next: [SentencePath] = []
+            for path in dp {
+                let start = path.position
+                if start >= input.count {
+                    finished.append(path)
+                    continue
+                }
+                let index = input.index(input.startIndex, offsetBy: start)
+                var extended = false
+                // Phrases: direct concatenated-prefix match, longest first.
+                for len in stride(from: min(maxWordLen, input.count - start),
+                                  through: 1, by: -1) {
+                    let key = String(input[index..<input.index(index, offsetBy: len)])
+                    if let entries = phraseMap[key], let best = entries.first {
+                        let bonus = 120 + 40 * key.count
+                        next.append(SentencePath(
+                            score: path.score + best.1 + bonus + (userBoost[best.0] ?? 0) / 2,
+                            words: path.words + [best.0],
+                            position: start + len))
+                        extended = true
+                    }
+                    // Single char: first frequency-ranked chars of the syllable.
+                    if let chars = syllableChars[key] {
+                        for (rank, ch) in chars.prefix(3).enumerated() {
+                            let charScore = [1000, 420, 220][min(rank, 2)]
+                            next.append(SentencePath(
+                                score: path.score + charScore + bonus / 2,
+                                words: path.words + [String(ch)],
+                                position: start + len))
+                        }
+                        extended = true
+                    }
+                }
+                if !extended {
+                    // Dead end: skip one letter (covers stray input).
+                    next.append(SentencePath(
+                        score: path.score - 600,
+                        words: path.words + [String(input[index])],
+                        position: start + 1))
+                }
+            }
+            // Beam: keep the best paths per position.
+            let byPosition = Dictionary(grouping: next) { $0.position }
+            var pruned: [SentencePath] = []
+            for (_, group) in byPosition {
+                pruned.append(contentsOf: group
+                    .sorted { $0.score > $1.score }
+                    .prefix(4))
+            }
+            dp = Array(pruned.prefix(24))
+        }
+
+        let seenWords = finished
+            .sorted { $0.score > $1.score }
+            .prefix(maxCount)
+        var out: [(text: String, score: Int)] = []
+        var seen: Set<String> = []
+        for path in seenWords {
+            let text = path.words.joined()
+            if seen.insert(text).inserted {
+                out.append((text, path.score))
+            }
+        }
+        return out
+    }
+
+    /// 相邻键纠错：主查询结果少时，对输入做单键相邻替换再查询，
+    /// 补充候选（消耗长度等于整段输入）。
+    func correctionCandidates(_ rawInput: String, primaryCount: Int,
+                              maxCount: Int = 6) -> [Candidate] {
+        guard primaryCount < 5, rawInput.count >= 2 else { return [] }
+        var out: [Candidate] = []
+        var seen: Set<String> = []
+        let letters = Array(rawInput.lowercased())
+        for pos in 0..<letters.count {
+            guard let neighbors = Self.neighborKeys[letters[pos]] else { continue }
+            for n in neighbors {
+                var variant = letters
+                variant[pos] = n
+                let text = String(variant)
+                // Full-length phrase match on the corrected input.
+                if let entries = phraseMap[text], let top = entries.first {
+                    if seen.insert(top.0).inserted {
+                        out.append(Candidate(text: top.0,
+                                             consumedLen: rawInput.count,
+                                             isEmoji: false))
+                    }
+                }
+                if out.count >= maxCount { return out }
+            }
+        }
+        return out
+    }
+
+    /// pinyin26 查询的增强入口：主查询 + 整句 + 纠错。
+    func queryEnhanced(_ rawInput: String, maxCount: Int = 24) -> [Candidate] {
+        let primary = query(rawInput, maxCount: maxCount)
+        var result = primary
+        var seen = Set(primary.map { $0.text })
+
+        // Sentence candidates consume the whole buffer; prepend the
+        // best one so空格首选 is a full sentence when available.
+        let sentences = composeSentences(rawInput, maxCount: 2)
+        for (index, sentence) in sentences.enumerated() {
+            if seen.insert(sentence.text).inserted {
+                let cand = Candidate(text: sentence.text,
+                                     consumedLen: rawInput.count,
+                                     isEmoji: false)
+                if index == 0 {
+                    result.insert(cand, at: 0)
+                } else {
+                    result.append(cand)
+                }
+            }
+        }
+        let corrections = correctionCandidates(rawInput,
+                                               primaryCount: primary.count)
+        for cand in corrections where seen.insert(cand.text).inserted {
+            result.append(cand)
+        }
+        return Array(result.prefix(maxCount + 4))
     }
 }

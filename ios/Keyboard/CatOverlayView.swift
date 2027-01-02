@@ -228,7 +228,12 @@ final class CatOverlayView: UIView {
         startLoopIfNeeded()
     }
 
+    /// Fired at combo milestones (30/50/100/…): the controller plays
+    /// the cat purr easter egg.
+    var onComboMilestone: (() -> Void)?
+
     private func triggerComboPopup(_ count: Int) {
+        onComboMilestone?()
         comboPopup.active = true
         comboPopup.text = "×\(count)"
         comboPopup.echoText = count == 30 ? "×100" : "×\(count)"

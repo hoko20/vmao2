@@ -150,6 +150,8 @@ enum QKSidePanels {
              store.isNativePreeditEnabled ? copy.stateOn : copy.stateOff),
             ("systemClick", copy.setSystemClick,
              store.isSystemClickEnabled ? copy.stateOn : copy.stateOff),
+            ("soundPack", "按键音色包",
+             store.catSoundPack == "bright" ? "清脆" : "标准"),
             ("openSettings", copy.setOpenSettings, copy.step2Title)
         ]
         var cards: [UIView] = tiles.map { id, title, state -> UIView in

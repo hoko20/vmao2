@@ -10,6 +10,11 @@ import UIKit
 ///   so a key press never produces a double vibration.
 final class CatSoundEngine {
     private var soundIDs: [KeyFeedbackType: SystemSoundID] = [:]
+    /// Per-row tap sounds (Tactly-style: row1/2/3 distinct timbre),
+    /// keyed by row index for the active CatSkinStore sound pack.
+    private var rowSoundIDs: [Int: SystemSoundID] = [:]
+    /// Combo-threshold cat purr (procedurally generated WAV).
+    private var purrSound: SystemSoundID = 0
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
     private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
 
@@ -30,8 +35,38 @@ final class CatSoundEngine {
             let status = AudioServicesCreateSystemSoundID(url as CFURL, &id)
             if status == kAudioServicesNoError { soundIDs[type] = id }
         }
+        reloadRowSounds(bundle: bundle)
+        if let url = bundle.url(forResource: "cat_purr", withExtension: "wav") {
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == kAudioServicesNoError {
+                purrSound = id
+            }
+        }
         lightHaptic.prepare()
         mediumHaptic.prepare()
+    }
+
+    /// (Re)load the row-variant tap sounds for the active pack
+    /// ("standard" / "bright"). Called from init and on pack change.
+    func reloadRowSounds(bundle: Bundle = .main) {
+        rowSoundIDs.removeAll()
+        let prefix = CatSkinStore.shared.catSoundPack == "bright"
+            ? "key_tap_b_r" : "key_tap_r"
+        for row in 1...3 {
+            guard let url = bundle.url(forResource: prefix + String(row),
+                                       withExtension: "wav") else { continue }
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == kAudioServicesNoError {
+                rowSoundIDs[row] = id
+            }
+        }
+    }
+
+    /// Cat purr on combo thresholds (independent of the tap-sound
+    /// pack; still gated by the master sound switch).
+    func playPurr() {
+        guard soundEnabled, purrSound != 0 else { return }
+        AudioServicesPlaySystemSound(purrSound)
     }
 
     private var bluetoothConnected: Bool {
@@ -53,6 +88,20 @@ final class CatSoundEngine {
             return
         }
         guard let id = soundIDs[type] ?? soundIDs[.letter] else { return }
+        AudioServicesPlaySystemSound(id)
+    }
+
+    /// Row-aware tap: letter keys get their row timbre (falls back
+    /// to the plain tap when a row variant is missing).
+    func playTapSound(row: Int) {
+        guard soundEnabled else { return }
+        if CatSkinStore.shared.isSystemClickEnabled {
+            UIDevice.current.playInputClick()
+            return
+        }
+        if muteOnBluetooth && bluetoothConnected { return }
+        let id = rowSoundIDs[row] ?? soundIDs[.letter]
+        guard let id, id != 0 else { return }
         AudioServicesPlaySystemSound(id)
     }
 

@@ -32,6 +32,8 @@ final class QKKeyButton: UIControl {
     /// Hold payload (mode C): comma opens the punctuation bar.
     var holdAction: (() -> Void)?
     var feedback: KeyFeedbackType = .letter
+    /// Row timbre index (1-3) for per-row tap sounds; 0 = plain tap.
+    var soundRow: Int = 0
     var isDeleteRepeat = false
     var showsPressBackground = true
     /// Cursor-pan exclusion: delete keys swallow the pan so the
