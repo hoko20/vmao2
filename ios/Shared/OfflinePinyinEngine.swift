@@ -186,7 +186,13 @@ final class OfflinePinyinEngine {
             stored[word] = max(stored[word] ?? 0, boost)
         }
         let sortedPairs = stored.sorted { $0.value > $1.value }
-        let trimmed = Dictionary(uniqueKeysWithValues: sortedPairs.prefix(200))
+        var trimmed: [String: Int] = [:]
+        var kept = 0
+        for pair in sortedPairs {
+            if kept >= 200 { break }
+            trimmed[pair.key] = pair.value
+            kept += 1
+        }
         defaults.set(trimmed, forKey: "pinyin_user_boost")
     }
 
