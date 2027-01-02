@@ -52,14 +52,15 @@ final class QKTopBar: UIView {
         // Toolbar: left cluster + cat slot + right cluster laid
         // out in layoutSubviews (cat sits between them via the
         // overlay, so we only reserve the slot).
-        for (slot, icon) in [
-            (Slot.layouts, .keyboard),
-            (Slot.cats, .catSkin),
-            (Slot.emoji, .smile),
-            (Slot.settings, .settings),
-            (Slot.sound, .sound),
-            (Slot.hide, .hideKb)
-        ] {
+        let slotIcons: [(Slot, ToolbarIconView.IconType)] = [
+            (.layouts, .keyboard),
+            (.cats, .catSkin),
+            (.emoji, .smile),
+            (.settings, .settings),
+            (.sound, .sound),
+            (.hide, .hideKb)
+        ]
+        for (slot, icon) in slotIcons {
             let view = ToolbarIconView(type: icon)
             view.iconColor = colors.toolbarIcon
             view.onTap = { [weak self] in
@@ -145,7 +146,7 @@ final class QKTopBar: UIView {
         candidateWidths.removeAll()
         for (idx, item) in candidates.enumerated() {
             let btn = QKCandidateView(item: item, index: idx, colors: colors)
-            btn.tapAction = { [weak self] in
+            btn.onTapped = { [weak self] in
                 guard let self else { return }
                 self.delegate?.topBar(self, didSelectCandidateAt: idx)
             }
@@ -196,7 +197,7 @@ final class QKCandidateView: UIControl {
     }
 
     let item: Item
-    var tapAction: (() -> Void)?
+    var onTapped: (() -> Void)?
 
     init(item: Item, index: Int, colors: CatKeyboardColors) {
         self.item = item
@@ -230,7 +231,7 @@ final class QKCandidateView: UIControl {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
         alpha = 1
-        tapAction?()
+        onTapped?()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {

@@ -86,7 +86,7 @@ final class KeyboardViewController: UIInputViewController {
         // Height: quanpin pattern — fixed constraint at the user
         // height (260-360, default 302), priority 999, plus a hard
         // required cap so no panel can stretch the keyboard.
-        let clamped = min(max(302, 260), 360)
+        let clamped: CGFloat = min(max(302, 260), 360)
         heightConstraint = view.heightAnchor.constraint(equalToConstant: clamped)
         heightConstraint.priority = UILayoutPriority(999)
         heightConstraint.isActive = true
@@ -180,7 +180,7 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    private var clampedKeyboardHeight: CGFloat { min(max(302, 260), 360) }
+    private var clampedKeyboardHeight: CGFloat { CGFloat(min(max(302, 260), 360)) }
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)

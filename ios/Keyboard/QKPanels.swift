@@ -75,8 +75,9 @@ enum QKPanels {
         let letters3 = "ZXCVBNM".map { String($0) }
         let display: (String) -> String = { uppercase ? $0 : $0.lowercased() }
 
-        let row1 = rowStack(letters1.map {
-            makeKey(title: display($0), role: .letter, colors: colors) { onTap($0) }
+        let row1 = rowStack(letters1.map { ch in
+            makeKey(title: display(ch), role: .letter, colors: colors,
+                    onTap: { onTap(ch) })
         })
         row1.distribution = .fillEqually
 
@@ -84,8 +85,9 @@ enum QKPanels {
         leftSpacer.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let rightSpacer = UIView()
         rightSpacer.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        let row2 = rowStack([leftSpacer] + letters2.map {
-            makeKey(title: display($0), role: .letter, colors: colors) { onTap($0) }
+        let row2 = rowStack([leftSpacer] + letters2.map { ch in
+            makeKey(title: display(ch), role: .letter, colors: colors,
+                    onTap: { onTap(ch) })
         } + [rightSpacer])
         equalize(row2, letterRange: 1..<(1 + letters2.count))
 
@@ -97,8 +99,9 @@ enum QKPanels {
                              fontSize: 19, colors: colors, onTap: onDelete)
         delete.isDeleteRepeat = true
         delete.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        let row3 = rowStack([shift] + letters3.map {
-            makeKey(title: display($0), role: .letter, colors: colors) { onTap($0) }
+        let row3 = rowStack([shift] + letters3.map { ch in
+            makeKey(title: display(ch), role: .letter, colors: colors,
+                    onTap: { onTap(ch) })
         } + [delete])
         equalize(row3, letterRange: 1..<(1 + letters3.count))
 
