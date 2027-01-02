@@ -224,9 +224,9 @@ struct HomeView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                 TextField("点这里试试猫咪键盘…", text: .constant(""))
-                    .textFieldStyle(.roundedRect)
+                    .textFieldStyle(.roundedBorder)
                 SecureField("密码输入框（系统自动接管）", text: .constant(""))
-                    .textFieldStyle(.roundedRect)
+                    .textFieldStyle(.roundedBorder)
                 Text(copy.privacyNote)
                     .font(.system(size: 11))
                     .foregroundStyle(Color(hex: "#E5587B"))
@@ -276,9 +276,9 @@ struct HomeView: View {
             .padding(.vertical, 11)
     }
 
-    private func pickerRow<Content: View>(_ title: String,
-                                          selection: Binding<UiLanguage>,
-                                          @ViewBuilder options: () -> Content)
+    private func pickerRow<V: Hashable, Content: View>(_ title: String,
+                                                       selection: Binding<V>,
+                                                       @ViewBuilder options: () -> Content)
         -> some View {
         HStack {
             Text(title).font(.system(size: 14))
@@ -307,14 +307,14 @@ struct HomeView: View {
         .padding(.vertical, 8)
     }
 
-    private func sectionTitle(_ text: String) -> Text {
+    private func sectionTitle(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 15, weight: .bold))
             .foregroundStyle(Color(hex: "#353942"))
             .padding(.leading, 4)
     }
 
-    private func footerNote(_ dark: Bool) -> Text {
+    private func footerNote(_ dark: Bool) -> some View {
         Text("完全离线：词库、动效与音效都在本机，不联网、不收集任何按键内容。")
             .font(.system(size: 11))
             .foregroundStyle(dark ? Color(hex: "#6E7480") : Color(hex: "#9AA0AC"))
