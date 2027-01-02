@@ -475,7 +475,10 @@ final class CatSkinStore {
     }
 
     var isMuteOnBluetooth: Bool {
-        get { readBool(keyMuteBT, default: true) }
+        // Default OFF: App Store keyboards (Tactly etc.) keep sounds
+        // playing over Bluetooth; muting by default just made the key
+        // sounds silently disappear for anyone wearing earbuds.
+        get { readBool(keyMuteBT, default: false) }
         set { writeBool(keyMuteBT, value: newValue) }
     }
 

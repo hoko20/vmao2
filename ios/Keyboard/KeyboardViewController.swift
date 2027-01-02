@@ -31,6 +31,10 @@ final class KeyboardViewController: UIInputViewController {
     // Layout (quanpin pattern)
     private var heightConstraint: NSLayoutConstraint!
     private var maxHeightConstraint: NSLayoutConstraint!
+    /// contentArea's top pin — must be re-created whenever the top
+    /// bar instance is replaced (rebuildTopBar), otherwise removing
+    /// the old bar destroys the anchor and the key area collapses.
+    private var contentAreaTopConstraint: NSLayoutConstraint!
     private var topBar = QKTopBar()
     private let contentArea = UIView()
     private var catOverlay: CatOverlayView!
@@ -122,13 +126,15 @@ final class KeyboardViewController: UIInputViewController {
         catOverlay.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(catOverlay)
 
+        contentAreaTopConstraint =
+            contentArea.topAnchor.constraint(equalTo: topBar.bottomAnchor)
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topBar.heightAnchor.constraint(equalToConstant: 54),
 
-            contentArea.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            contentAreaTopConstraint,
             contentArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             contentArea.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -608,6 +614,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func applyTheme() {
         view.backgroundColor = colors.background
+        catOverlay.setDarkMode(CatSkinStore.shared.isDarkMode)
         rebuildTopBar()
         rebuildPanels()
     }
@@ -620,6 +627,10 @@ final class KeyboardViewController: UIInputViewController {
         topBar = fresh
         view.addSubview(topBar)
         view.bringSubviewToFront(catOverlay)
+        contentAreaTopConstraint.isActive = false
+        contentAreaTopConstraint =
+            contentArea.topAnchor.constraint(equalTo: topBar.bottomAnchor)
+        contentAreaTopConstraint.isActive = true
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(equalTo: view.topAnchor),
             topBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
