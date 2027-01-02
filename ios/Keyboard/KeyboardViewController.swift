@@ -637,7 +637,6 @@ final class KeyboardViewController: UIInputViewController {
 
     private func handleChar(_ ch: String) {
         let mode = CatSkinStore.shared.layoutMode
-        let proxy = textDocumentProxy
         let isAsciiLetter = ch.count == 1 && ch.lowercased().first.map {
             ("a"..."z").contains($0)
         } ?? false

@@ -28,7 +28,6 @@ enum QKSidePanels {
         label.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(label)
 
-        var trailing: NSLayoutYAxisAnchor = label.bottomAnchor
         if let subtitle {
             let sub = UILabel()
             sub.text = subtitle
@@ -41,7 +40,6 @@ enum QKSidePanels {
                 sub.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 3),
                 sub.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12)
             ])
-            trailing = sub.topAnchor
         }
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
@@ -66,6 +64,7 @@ enum QKSidePanels {
         return card
     }
 
+    @discardableResult
     static func stack(in scroll: UIScrollView, cards: [UIView]) -> UIStackView {
         let stack = UIStackView(arrangedSubviews: cards)
         stack.axis = .vertical

@@ -90,8 +90,8 @@ enum QKPanels {
         let display: (String) -> String = { uppercase ? $0 : $0.lowercased() }
 
         let row1 = rowStack(letters1.enumerated().map { idx, ch in
-            makeKey(title: display(ch), role: .letter, colors: colors,
-                    alternate: digits[idx],
+            makeKey(title: display(ch), role: .letter,
+                    alternate: digits[idx], colors: colors,
                     onTap: { onTap(ch) },
                     onAlternate: { onDirectInsert(digits[idx]) })
         })
@@ -102,8 +102,8 @@ enum QKPanels {
         let rightSpacer = UIView()
         rightSpacer.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let row2 = rowStack([leftSpacer] + letters2.enumerated().map { idx, ch in
-            makeKey(title: display(ch), role: .letter, colors: colors,
-                    alternate: row2Alternates[idx],
+            makeKey(title: display(ch), role: .letter,
+                    alternate: row2Alternates[idx], colors: colors,
                     onTap: { onTap(ch) },
                     onAlternate: { onDirectInsert(row2Alternates[idx]) })
         } + [rightSpacer])
@@ -119,8 +119,8 @@ enum QKPanels {
         delete.blocksCursorPan = true
         delete.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let row3 = rowStack([shift] + letters3.enumerated().map { idx, ch in
-            makeKey(title: display(ch), role: .letter, colors: colors,
-                    alternate: row3Alternates[idx],
+            makeKey(title: display(ch), role: .letter,
+                    alternate: row3Alternates[idx], colors: colors,
                     onTap: { onTap(ch) },
                     onAlternate: { onDirectInsert(row3Alternates[idx]) })
         } + [delete])
