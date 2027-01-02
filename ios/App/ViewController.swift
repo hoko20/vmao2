@@ -1,9 +1,8 @@
 import UIKit
 
 /// Host App settings & play-test screen — modern quanpin-style card
-/// layout with iOS 26 Liquid Glass card chrome (painted fallback on
-/// earlier systems), matching the Android MainActivity feature set
-/// plus the new keyboard-height / haptic-intensity sliders.
+/// layout, matching the Android MainActivity feature set plus the
+/// new keyboard-height / haptic-intensity sliders.
 final class ViewController: UIViewController {
 
     private let scrollView = UIScrollView()
@@ -406,20 +405,11 @@ final class ViewController: UIViewController {
         let container = UIView()
         container.layer.cornerRadius = 16
         container.clipsToBounds = true
-        if #available(iOS 26.0, *) {
-            let glass = UIVisualEffectView(effect: UIGlassEffect())
-            glass.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(glass)
-            NSLayoutConstraint.activate([
-                glass.topAnchor.constraint(equalTo: container.topAnchor),
-                glass.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                glass.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                glass.trailingAnchor.constraint(equalTo: container.trailingAnchor)
-            ])
-        } else {
-            container.backgroundColor = dark
-                ? UIColor(hex: "#2A2D36") : UIColor(hex: "#FFFFFF")
-        }
+        // Painted card chrome. (Liquid Glass stays in the quanpin
+        // build whose CI runs the iOS 26 SDK; this project builds
+        // against the iOS 18 SDK.)
+        container.backgroundColor = dark
+            ? UIColor(hex: "#2A2D36") : UIColor(hex: "#FFFFFF")
         content.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(content)
         NSLayoutConstraint.activate([
